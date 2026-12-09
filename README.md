@@ -90,5 +90,5 @@ cargo test --workspace
 
 ## Related
 
-- [datalium/strata](https://github.com/datalium/strata) — the framework (design docs, the Rust crates, the .NET packages, the `strata` CLI); documentation at [stratamesh.dev](https://stratamesh.dev)
+- [datalium/strata](https://github.com/datalium/strata) — the framework (design docs, the Rust crates, the .NET packages, the `strata` CLI); documentation at [strata.datalium.dev](https://strata.datalium.dev)
 - [strata-demos-dotnet](https://github.com/datalium/strata-demos-dotnet) — the .NET twin of this repo: demos `01`–`30`, same numbers and stories
