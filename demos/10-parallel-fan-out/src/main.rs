@@ -577,11 +577,15 @@ async fn main() {
         .await;
     let_abandoned_branches_drop().await;
     match result {
-        GraphExecutionResult::Failed(StrataError::NodeFailed {
-            node,
-            attempts,
-            message,
-        }) => {
+        GraphExecutionResult::Failed {
+            error:
+                StrataError::NodeFailed {
+                    node,
+                    attempts,
+                    message,
+                },
+            ..
+        } => {
             println!("  Failed: group '{node}' gave up after {attempts} attempt(s) -- {message}");
             println!("  The cancelled flights call is not named: it didn't fail, it was stopped.");
             check(
@@ -610,13 +614,12 @@ async fn main() {
     let tracker = Tracker::new();
     let services = new_services(&tracker, Fault::None, Fault::None, Fault::None);
     let graph = Arc::new(trip_graph(&services, None, true));
-    let (handle, mut receiver) =
-        graph.run_streaming("trip-5", TripPlan::new("Faro"), store.clone());
+    let mut run = graph.run_streaming("trip-5", TripPlan::new("Faro"), store.clone());
     let mut chunks: Vec<StreamChunk> = Vec::new();
-    while let Some(chunk) = receiver.recv().await {
+    while let Some(chunk) = run.recv().await {
         chunks.push(chunk);
     }
-    let plan = expect_completed(handle.await.expect("the streaming run's task panicked"));
+    let plan = expect_completed(run.result().await);
 
     // Tokens grouped by the node name they arrived with, sorted by name.
     let mut sources: Vec<(String, Vec<String>)> = Vec::new();
@@ -707,17 +710,18 @@ async fn let_abandoned_branches_drop() {
 
 fn expect_completed(result: GraphExecutionResult<TripPlan>) -> TripPlan {
     match result {
-        GraphExecutionResult::Completed(plan) => plan,
+        GraphExecutionResult::Completed { state: plan, .. } => plan,
         other => fail(&format!("expected Completed, got {}", describe(&other))),
     }
 }
 
 fn describe(result: &GraphExecutionResult<TripPlan>) -> String {
     match result {
-        GraphExecutionResult::Completed(_) => "Completed".to_string(),
+        GraphExecutionResult::Completed { .. } => "Completed".to_string(),
         GraphExecutionResult::Interrupted { .. } => "Interrupted".to_string(),
-        GraphExecutionResult::Failed(err) => format!("Failed({err:?})"),
+        GraphExecutionResult::Failed { error: err, .. } => format!("Failed({err:?})"),
         GraphExecutionResult::Cancelled { node, .. } => format!("Cancelled at {node}"),
+        _ => "another outcome".to_string(),
     }
 }
 

@@ -5,7 +5,7 @@
 //! approval after it) -> `Send`. Two workers, worker-a and worker-b, get the
 //! same invoice, as happens when a queue redelivers a message whose first
 //! consumer went quiet. Each runs with
-//! `RunConfig::with_lease(LeaseOptions::new(owner, ttl))`:
+//! `RunOptions::with_lease(LeaseOptions::new(owner, ttl))`:
 //!
 //!   1. While worker-a holds the thread, worker-b is refused (`Failed` "thread
 //!      ... is held by 'worker-a' until ...") and runs nothing. worker-a renews
@@ -40,7 +40,7 @@ use chrono::{DateTime, SecondsFormat, TimeZone, Utc};
 use datalium_strata::checkpoint::{
     CancelReason, CheckpointQuery, CheckpointStore, GraphExecutionResult, LeaseOptions, ThreadLease,
 };
-use datalium_strata::context::{NodeContext, RunConfig};
+use datalium_strata::context::{NodeContext, RunOptions};
 use datalium_strata::graph::{CompiledGraph, StateGraph};
 use datalium_strata::observability::{RunEvent, RunEventChannel, RunEventKind, RunOutcome};
 use datalium_strata::schema::CheckpointStatus;
@@ -513,7 +513,7 @@ impl Worker {
         &self,
         thread: &str,
         store: &Arc<InMemoryCheckpointStore>,
-        config: Option<RunConfig>,
+        config: Option<RunOptions>,
     ) -> GraphExecutionResult<Invoice> {
         let store: Arc<dyn CheckpointStore> = store.clone();
         self.graph
@@ -530,7 +530,7 @@ impl Worker {
         self: &Arc<Self>,
         thread: &'static str,
         store: &Arc<InMemoryCheckpointStore>,
-        config: Option<RunConfig>,
+        config: Option<RunOptions>,
     ) -> JoinHandle<GraphExecutionResult<Invoice>> {
         let (worker, store) = (self.clone(), store.clone());
         tokio::spawn(async move { worker.run(thread, &store, config).await })
@@ -615,8 +615,8 @@ impl StoreClock {
 
 // --- Helpers -----------------------------------------------------------------
 
-fn leased(owner: &str) -> RunConfig {
-    RunConfig::new().with_lease(LeaseOptions::new(owner, TTL))
+fn leased(owner: &str) -> RunOptions {
+    RunOptions::new().with_lease(LeaseOptions::new(owner, TTL))
 }
 
 async fn lease_of(store: &InMemoryCheckpointStore, thread: &str) -> Option<ThreadLease> {
@@ -662,14 +662,16 @@ fn status(status: CheckpointStatus) -> &'static str {
         CheckpointStatus::Cancelled => "cancelled",
         CheckpointStatus::Ended => "ended",
         CheckpointStatus::Running => "running",
+        _ => "unknown",
     }
 }
 
 fn refusal_of<S>(result: &GraphExecutionResult<S>) -> Option<String> {
     match result {
-        GraphExecutionResult::Failed(StrataError::ExecutionAborted(message)) => {
-            Some(message.clone())
-        }
+        GraphExecutionResult::Failed {
+            error: StrataError::ExecutionAborted(message),
+            ..
+        } => Some(message.clone()),
         _ => None,
     }
 }
@@ -688,10 +690,11 @@ fn lost_at<S>(result: &GraphExecutionResult<S>) -> Option<String> {
 
 fn outcome<S>(result: &GraphExecutionResult<S>) -> String {
     match result {
-        GraphExecutionResult::Completed(_) => "Completed".to_string(),
+        GraphExecutionResult::Completed { .. } => "Completed".to_string(),
         GraphExecutionResult::Interrupted { .. } => "Interrupted".to_string(),
-        GraphExecutionResult::Failed(error) => format!("Failed({error:?})"),
+        GraphExecutionResult::Failed { error, .. } => format!("Failed({error:?})"),
         GraphExecutionResult::Cancelled { reason, .. } => format!("Cancelled ({reason:?})"),
+        _ => "another outcome".to_string(),
     }
 }
 
@@ -724,14 +727,15 @@ fn describe(events: &[RunEvent]) -> String {
                 owner,
                 token,
                 expires_at,
+                ..
             } => format!(
                 "LeaseAcquired('{owner}', token {token}, until {})",
                 text(Some(*expires_at))
             ),
-            RunEventKind::LeaseLost { owner, token } => {
+            RunEventKind::LeaseLost { owner, token, .. } => {
                 format!("LeaseLost('{owner}', token {token})")
             }
-            RunEventKind::NodeStarted => "NodeStarted".to_string(),
+            RunEventKind::NodeStarted { .. } => "NodeStarted".to_string(),
             RunEventKind::NodeCompleted { result, .. } => format!("NodeCompleted({result:?})"),
             RunEventKind::CheckpointSaved { .. } => "CheckpointSaved".to_string(),
             RunEventKind::Interrupted { .. } => "Interrupted".to_string(),
@@ -753,7 +757,7 @@ fn check_lost(events: &[RunEvent]) {
     let lost: Vec<(String, i64)> = events
         .iter()
         .filter_map(|e| match &e.kind {
-            RunEventKind::LeaseLost { owner, token } => Some((owner.clone(), *token)),
+            RunEventKind::LeaseLost { owner, token, .. } => Some((owner.clone(), *token)),
             _ => None,
         })
         .collect();

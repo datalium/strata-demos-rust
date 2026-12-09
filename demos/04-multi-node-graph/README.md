@@ -22,7 +22,7 @@ The .NET twin is
   a plain `.add_edge(...)` to the other branch (the "else": everything else)
   — a plain edge always matches, so putting one last is how you write a
   default branch. Without one, a state that no condition matches ends the
-  run with `GraphExecutionResult::Failed(StrataError::NoMatchingEdge(node))`,
+  run with `GraphExecutionResult::Failed { error: StrataError::NoMatchingEdge(node), .. }`,
   a gap `.compile()` can't see because it depends on runtime state
 - The graph runs twice, once per sample order, and checks that each took
   the branch it should (`bulk-order-thread` takes `TagBulkShipping`,

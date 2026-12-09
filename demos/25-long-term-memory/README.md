@@ -11,7 +11,7 @@ The demo is an incident desk. Past incidents are remembered for two tenants.
 A graph, `Recall -> Diagnose -> Remember`, recalls the incidents most like a
 new one, reuses the closest one's fix, and remembers the new incident, so the
 next run can recall it. The tenant comes from the run's metadata (`tenant`,
-set with `RunConfig::with_metadata`), not from the nodes' code.
+set with `RunOptions::with_metadata`), not from the nodes' code.
 
 **The embedder is a stand-in.** `BagOfWords` is a small deterministic
 `Embedder`. Each word (lower-cased, stop words dropped, a crude suffix strip)
@@ -36,7 +36,7 @@ algorithm, so both make the same vectors and print the same similarities.
 Where the engines differ:
 
 - **The clock.** The .NET store takes a `FakeTimeProvider`. Rust's
-  `InMemoryMemoryStore::with_clock` takes a `MemoryClock`, a closure returning
+  `InMemoryMemoryStore::with_clock` takes a `Clock`, a closure returning
   a `DateTime<Utc>`; the demo's reads a time behind a `Mutex` that it moves by
   whole days
 - **The tenant outside a run.** `Memory`'s calls take
@@ -87,7 +87,7 @@ Where the engines differ:
   at the first write. The timestamps are the store's, from its clock, read
   back with `MemoryStore::get`
 - **Purging by age** (step 6).
-  `MemoryRetention::purge(&MemoryPurge::new(cutoff).namespace("incidents"))`
+  `MemoryRetention::purge(&MemoryPurge::new(cutoff).with_namespace("incidents"))`
   deletes the records last written before the cutoff, for every tenant. That
   removes 10 records. `inc-101` survives because its upsert at day 300 is
   recent, and the runbook survives because it is in another namespace.

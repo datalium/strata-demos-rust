@@ -101,7 +101,7 @@ meaning and neither side depends on it.
   pins the layout with shared-fixture tests in each language instead
 - **No lease.** One process at a time; two racing on one thread would collide
   on the primary key rather than corrupt the log. Thread leases
-  (`RunConfig::with_lease`, `design/32-Thread-Leases.md`) fence a thread
+  (`RunOptions::with_lease`, `design/32-Thread-Leases.md`) fence a thread
   between processes and work on this SQLite layout; see
   [`21-thread-leases`](../21-thread-leases). Not used here, so the checkpoint
   stays the plain `1.0.0` row both twins have always exchanged

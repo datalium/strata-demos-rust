@@ -3,7 +3,7 @@
 //!
 //! Three ways to see what a run did, all fed by the same engine hooks:
 //!
-//!   1. Run metadata -- `RunConfig::with_metadata` (tenant, ticket) is stamped
+//!   1. Run metadata -- `RunOptions::with_metadata` (tenant, ticket) is stamped
 //!      on every checkpoint the run writes, at every nesting level, and a
 //!      resume carries it forward, overriding it key by key. The engine's own
 //!      keys are reserved and refused.
@@ -31,7 +31,7 @@ use std::time::Duration;
 use capture::{Measurement, OBSERVER_BUG, PanicsOnFirstEvent, StuckObserver, Trace, measurements};
 use datalium_strata::StrataError;
 use datalium_strata::checkpoint::{GraphExecutionResult, HumanSignal};
-use datalium_strata::context::{NodeContext, RunConfig};
+use datalium_strata::context::{NodeContext, RunOptions};
 use datalium_strata::graph::{
     CheckpointPolicy, CompileOptions, CompiledGraph, NodeError, RecoveryPolicy, StateGraph,
 };
@@ -107,7 +107,7 @@ async fn scenario_1_and_2() -> usize {
             "order-1001",
             Order::new(5),
             store.clone(),
-            RunConfig::new()
+            RunOptions::new()
                 .with_metadata("tenant", "acme")
                 .with_metadata("ticket", "T-1001"),
         )
@@ -123,11 +123,11 @@ async fn scenario_1_and_2() -> usize {
             "order-1001",
             HumanSignal::approve("reviewer-7"),
             store.clone(),
-            RunConfig::new().with_metadata("ticket", "T-1002"),
+            RunOptions::new().with_metadata("ticket", "T-1002"),
         )
         .await;
     check(
-        matches!(resumed, GraphExecutionResult::Completed(_)),
+        matches!(resumed, GraphExecutionResult::Completed { .. }),
         "expected the resume to complete",
     );
     println!("  Resumed with ticket=T-1002 only: completed.");
@@ -200,11 +200,14 @@ async fn scenario_1_and_2() -> usize {
                 "order-1002",
                 Order::new(1),
                 store.clone(),
-                RunConfig::new().with_metadata(reserved, "x"),
+                RunOptions::new().with_metadata(reserved, "x"),
             )
             .await;
         match refused {
-            GraphExecutionResult::Failed(StrataError::ExecutionAborted(message)) => {
+            GraphExecutionResult::Failed {
+                error: StrataError::ExecutionAborted(message),
+                ..
+            } => {
                 println!(
                     "  Metadata key '{reserved}': refused -- Failed(ExecutionAborted(\"{message}\"))"
                 );
@@ -242,7 +245,7 @@ async fn scenario_1_and_2() -> usize {
             "order-2001",
             Order::new(40),
             store.clone(),
-            RunConfig::new()
+            RunOptions::new()
                 .with_metadata("tenant", "acme")
                 .with_observer(channel),
         )
@@ -256,7 +259,7 @@ async fn scenario_1_and_2() -> usize {
             "order-2001",
             HumanSignal::approve("reviewer-7"),
             store.clone(),
-            RunConfig::new()
+            RunOptions::new()
                 .with_run_id("resume-order-2001")
                 .with_observer(channel),
         )
@@ -264,7 +267,7 @@ async fn scenario_1_and_2() -> usize {
     let resume_events = drain(events).await;
     check(
         matches!(run, GraphExecutionResult::Interrupted { .. })
-            && matches!(resume, GraphExecutionResult::Completed(_)),
+            && matches!(resume, GraphExecutionResult::Completed { .. }),
         "expected interrupt, then complete",
     );
 
@@ -350,7 +353,7 @@ async fn scenario_3(run_event_count: usize) {
             "order-3001",
             Order::new(1),
             Arc::new(InMemoryCheckpointStore::new()),
-            RunConfig::new().with_observer(panicking.clone()),
+            RunOptions::new().with_observer(panicking.clone()),
         ),
     )
     .await
@@ -377,7 +380,8 @@ async fn scenario_3(run_event_count: usize) {
         "expected the run to be unaffected by a panicking observer",
     );
     check(
-        seen.len() == run_event_count - 1 && matches!(seen[0].kind, RunEventKind::NodeStarted),
+        seen.len() == run_event_count - 1
+            && matches!(seen[0].kind, RunEventKind::NodeStarted { .. }),
         "expected every event after the one that panicked",
     );
     check(
@@ -392,7 +396,7 @@ async fn scenario_3(run_event_count: usize) {
             "order-3002",
             Order::new(1),
             Arc::new(InMemoryCheckpointStore::new()),
-            RunConfig::new().with_observer(stuck.clone()),
+            RunOptions::new().with_observer(stuck.clone()),
         ),
     )
     .await
@@ -434,7 +438,7 @@ async fn scenario_4() {
             "order-4001",
             Order::new(40),
             store.clone(),
-            RunConfig::new()
+            RunOptions::new()
                 .with_metadata("tenant", "acme")
                 .with_run_id("run-4001"),
         )
@@ -444,7 +448,7 @@ async fn scenario_4() {
             "order-4001",
             HumanSignal::approve("reviewer-7"),
             store.clone(),
-            RunConfig::new().with_run_id("resume-4001"),
+            RunOptions::new().with_run_id("resume-4001"),
         )
         .await;
     let all = measurements();
@@ -776,7 +780,7 @@ fn describe(e: &RunEvent) -> String {
     match &e.kind {
         RunEventKind::RunStarted { mode, node, .. } => format!("RunStarted {mode:?} at {node}"),
         RunEventKind::Resumed { reviewer, .. } => format!("Resumed by {reviewer}"),
-        RunEventKind::NodeStarted => format!("NodeStarted {path}#{attempt}"),
+        RunEventKind::NodeStarted { .. } => format!("NodeStarted {path}#{attempt}"),
         RunEventKind::RetryScheduled { .. } => format!("RetryScheduled {path}#{attempt}"),
         RunEventKind::NodeCompleted { result, .. } => {
             format!("NodeCompleted {path}#{attempt} {result:?}")
@@ -899,10 +903,11 @@ fn show(metadata: Option<&Metadata>) -> String {
 
 fn outcome(result: &GraphExecutionResult<Order>) -> &'static str {
     match result {
-        GraphExecutionResult::Completed(_) => "completed",
+        GraphExecutionResult::Completed { .. } => "completed",
         GraphExecutionResult::Interrupted { .. } => "interrupted",
-        GraphExecutionResult::Failed(_) => "failed",
+        GraphExecutionResult::Failed { .. } => "failed",
         GraphExecutionResult::Cancelled { .. } => "cancelled",
+        _ => "another outcome",
     }
 }
 

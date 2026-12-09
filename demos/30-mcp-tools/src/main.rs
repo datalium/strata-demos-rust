@@ -14,8 +14,8 @@
 //!
 //! 1. Connect: `McpClient::connect_with(McpServer::stdio(..), ..)`. The
 //!    server is probed, speaks 2026-07-28, and lists three tools.
-//! 2. One registry: `client.tool_set(..)` with `include` (leave the
-//!    destructive tool out) and `prefix`, registered with `register_mcp` next
+//! 2. One registry: `client.tool_set(..)` with `with_include` (leave the
+//!    destructive tool out) and `with_prefix`, registered with `register_mcp` next
 //!    to a local `#[strata_tool]`.
 //! 3. Middleware: one audit log wraps every call, local or MCP.
 //! 4. A graph: a node makes a fixed list of tool calls, as a model's tool
@@ -71,7 +71,11 @@ async fn client() {
         .unwrap_or_else(|error| fail(&format!("couldn't connect: {error}")));
     let info = client.server_info().expect("the server says who it is");
     println!("  Protocol version: {}", client.protocol_version());
-    println!("  Server:           {} {}", info.name, info.version);
+    println!(
+        "  Server:           {} {}",
+        info.name,
+        info.version.as_deref().unwrap_or("")
+    );
     println!("  The server's tools:");
     for tool in client.tools() {
         println!(
@@ -106,8 +110,8 @@ async fn client() {
     let warehouse = client
         .tool_set(
             McpToolOptions::new()
-                .include(["lookup_stock", "reserve"])
-                .prefix("warehouse."),
+                .with_include(["lookup_stock", "reserve"])
+                .with_prefix("warehouse."),
         )
         .expect("the server lists both");
     registry
@@ -188,8 +192,8 @@ async fn client() {
         .run("order-1001", Order::new("order-1001"), store)
         .await
     {
-        GraphExecutionResult::Completed(order) => order,
-        GraphExecutionResult::Failed(error) => fail(&format!("the run failed: {error:?}")),
+        GraphExecutionResult::Completed { state: order, .. } => order,
+        GraphExecutionResult::Failed { error, .. } => fail(&format!("the run failed: {error:?}")),
         _ => fail("expected the run to complete"),
     };
     println!("  Final state of {}:", order.id);

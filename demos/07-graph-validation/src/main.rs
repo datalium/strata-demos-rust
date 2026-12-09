@@ -155,7 +155,7 @@ async fn main() {
     };
 
     match fixed.run("roadmap-review-thread", initial, store).await {
-        GraphExecutionResult::Completed(state) => {
+        GraphExecutionResult::Completed { state, .. } => {
             println!("path: {}", state.trail.join(" -> "));
             println!(
                 "'{}' approved after {} revision(s), archived: {}",
@@ -180,7 +180,9 @@ async fn main() {
                 "both branches into Review were taken: through LegalReview once, directly twice",
             );
         }
-        GraphExecutionResult::Failed(err) => fail(&format!("graph execution failed: {err:?}")),
+        GraphExecutionResult::Failed { error: err, .. } => {
+            fail(&format!("graph execution failed: {err:?}"))
+        }
         _ => fail("no interrupt boundary, wait or cancellation in this graph"),
     }
 }

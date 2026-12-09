@@ -37,7 +37,7 @@ use std::time::{Duration, Instant};
 use datalium_strata::CancellationToken;
 use datalium_strata::StrataError;
 use datalium_strata::checkpoint::{CancelReason, CheckpointStore, GraphExecutionResult};
-use datalium_strata::context::{NodeContext, RunConfig};
+use datalium_strata::context::{NodeContext, RunOptions};
 use datalium_strata::graph::{CompiledGraph, StateGraph};
 use datalium_strata::schema::CheckpointStatus;
 use datalium_strata::streaming::{
@@ -229,6 +229,7 @@ async fn drain(
                 "unexpected {:?} chunk: {}",
                 chunk.chunk_type, chunk.content
             )),
+            _ => {}
         }
     }
 
@@ -273,8 +274,10 @@ async fn complete_within(
     what: &str,
 ) -> FloodState {
     match end_within(handle, what).await {
-        GraphExecutionResult::Completed(state) => state,
-        GraphExecutionResult::Failed(err) => fail(&format!("graph execution failed: {err:?}")),
+        GraphExecutionResult::Completed { state, .. } => state,
+        GraphExecutionResult::Failed { error: err, .. } => {
+            fail(&format!("graph execution failed: {err:?}"))
+        }
         _ => fail("expected Completed"),
     }
 }
@@ -283,8 +286,9 @@ async fn scenario_stalled() {
     println!("=== Scenario 1: the consumer stalls (reads nothing) ===");
     let progress = Arc::new(Progress::default());
     let graph = build_graph(progress.clone(), false);
-    let (handle, mut receiver) =
-        graph.run_streaming("stalled", FloodState::new(TOTAL_TOKENS), store());
+    let (mut receiver, handle) = graph
+        .run_streaming("stalled", FloodState::new(TOTAL_TOKENS), store())
+        .into_parts();
 
     // Deliberately do not read. Wait for the producer to run out of room, then
     // give it a generous window in which to (wrongly) make more progress.
@@ -349,8 +353,9 @@ async fn scenario_slow() {
     println!("=== Scenario 2: the consumer is slow (reads 250 tokens, then naps 1 ms) ===");
     let progress = Arc::new(Progress::default());
     let graph = build_graph(progress.clone(), false);
-    let (handle, mut receiver) =
-        graph.run_streaming("slow", FloodState::new(TOTAL_TOKENS), store());
+    let (mut receiver, handle) = graph
+        .run_streaming("slow", FloodState::new(TOTAL_TOKENS), store())
+        .into_parts();
 
     let drained = drain(
         &mut receiver,
@@ -395,7 +400,9 @@ async fn scenario_abandoned() {
     println!("  a) It drops the receiver:");
     let progress = Arc::new(Progress::default());
     let graph = build_graph(progress.clone(), false);
-    let (handle, receiver) = graph.run_streaming("dropped", FloodState::new(TOTAL_TOKENS), store());
+    let (receiver, handle) = graph
+        .run_streaming("dropped", FloodState::new(TOTAL_TOKENS), store())
+        .into_parts();
 
     wait_until("the flood node to fill the channel", || {
         progress.emitted() >= FROZEN_AT
@@ -431,12 +438,14 @@ async fn scenario_abandoned() {
     let graph = build_graph(progress.clone(), false);
     let store = store();
     let token = CancellationToken::new();
-    let (handle, mut receiver) = graph.run_streaming_with(
-        "abandoned",
-        FloodState::new(TOTAL_TOKENS),
-        store.clone(),
-        RunConfig::new().with_cancellation(token.clone()),
-    );
+    let (mut receiver, handle) = graph
+        .run_streaming_with(
+            "abandoned",
+            FloodState::new(TOTAL_TOKENS),
+            store.clone(),
+            RunOptions::new().with_cancellation(token.clone()),
+        )
+        .into_parts();
 
     wait_until("the flood node to fill the channel", || {
         progress.emitted() >= FROZEN_AT
@@ -517,12 +526,14 @@ async fn scenario_abandoned() {
     let progress = Arc::new(Progress::default());
     let graph = build_graph(progress.clone(), true);
     let token = CancellationToken::new();
-    let (handle, receiver) = graph.run_streaming_with(
-        "abandoned-sync",
-        FloodState::new(TOTAL_TOKENS),
-        store.clone(),
-        RunConfig::new().with_cancellation(token.clone()),
-    );
+    let (receiver, handle) = graph
+        .run_streaming_with(
+            "abandoned-sync",
+            FloodState::new(TOTAL_TOKENS),
+            store.clone(),
+            RunOptions::new().with_cancellation(token.clone()),
+        )
+        .into_parts();
     wait_until("the sync flood node to fill the channel", || {
         progress.emitted() >= FROZEN_AT
     })

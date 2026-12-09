@@ -5,7 +5,7 @@
 //! PostToLedger is a sync call into a legacy ledger SDK that can't see a token.
 //!
 //!   1. A healthy run: what `NodeContext` tells each handler (thread, qualified path, attempt,
-//!      run id, run metadata), with run-level inputs (metadata, run id, a service) in `RunConfig`.
+//!      run id, run metadata), with run-level inputs (metadata, run id, a service) in `RunOptions`.
 //!   2. The fraud API hangs: `set_timeout` turns the stuck attempt into a transient failure, and
 //!      `RecoveryPolicy::retry(1)` recovers on attempt 2. Without the retry, the timeout fails
 //!      the run.
@@ -31,7 +31,7 @@ use std::thread::ThreadId;
 use std::time::Duration;
 
 use datalium_strata::checkpoint::{CancelReason, GraphExecutionResult, HumanSignal};
-use datalium_strata::context::{NodeContext, RunConfig};
+use datalium_strata::context::{NodeContext, RunOptions};
 use datalium_strata::graph::{CompiledGraph, RecoveryPolicy, StateGraph};
 use datalium_strata::parallel::ParallelBranches;
 use datalium_strata::schema::{CANCELLED_CHECKPOINT_SCHEMA_VERSION, Checkpoint, CheckpointStatus};
@@ -61,7 +61,7 @@ async fn main() {
     println!("=== Scenario 1: a healthy payment run -- async handlers and their NodeContext ===");
     let fakes = Fakes::new();
     let graph = build(&fakes, 1);
-    let config = RunConfig::new()
+    let config = RunOptions::new()
         .with_metadata("tenant", "acme-eu")
         .with_run_id("payrun-2026-10-24")
         .with_service(Arc::new(FxRates));
@@ -76,7 +76,7 @@ async fn main() {
             .await,
     );
     println!(
-        "  RunConfig: with_metadata(tenant = acme-eu), with_run_id(payrun-2026-10-24), with_service(FxRates)"
+        "  RunOptions: with_metadata(tenant = acme-eu), with_run_id(payrun-2026-10-24), with_service(FxRates)"
     );
     println!("  What each async handler was told:");
     println!(
@@ -134,7 +134,7 @@ async fn main() {
     );
     check(
         paid.amount_eur_cents == Some(115000),
-        "expected the FX service from RunConfig::with_service to convert the amount",
+        "expected the FX service from RunOptions::with_service to convert the amount",
     );
 
     // --- Scenario 2: the fraud API hangs. A timeout is a transient failure; a retry recovers. ---
@@ -191,11 +191,15 @@ async fn main() {
     );
     fakes.fraud.stall.started().await;
     move_clock(FRAUD_TIMEOUT).await;
-    let GraphExecutionResult::Failed(StrataError::NodeFailed {
-        node,
-        attempts,
-        message,
-    }) = run.await.expect("the run task")
+    let GraphExecutionResult::Failed {
+        error:
+            StrataError::NodeFailed {
+                node,
+                attempts,
+                message,
+            },
+        ..
+    } = run.await.expect("the run task")
     else {
         fail("expected the exhausted timeout to fail the run with NodeFailed");
     };
@@ -350,7 +354,7 @@ async fn main() {
                 "inv-1004",
                 HumanSignal::approve("ops-oncall"),
                 store.clone(),
-                RunConfig::new().with_service(Arc::new(FxRates)),
+                RunOptions::new().with_service(Arc::new(FxRates)),
             )
             .await,
     );
@@ -381,7 +385,11 @@ async fn main() {
             store.clone(),
         )
         .await;
-    let GraphExecutionResult::Failed(StrataError::ExecutionAborted(refusal)) = again else {
+    let GraphExecutionResult::Failed {
+        error: StrataError::ExecutionAborted(refusal),
+        ..
+    } = again
+    else {
         fail("expected a second resume to be refused");
     };
     println!("  A second resume of the same checkpoint: {refusal}");
@@ -402,7 +410,7 @@ async fn main() {
 
     println!();
     println!(
-        "=== Scenario 5: the run's deadline passes during the bank call -- RunConfig::with_deadline ==="
+        "=== Scenario 5: the run's deadline passes during the bank call -- RunOptions::with_deadline ==="
     );
     let fakes = Fakes::new();
     fakes.bank.hang.store(true, Ordering::SeqCst);
@@ -513,7 +521,7 @@ async fn main() {
                 "inv-1007",
                 Invoice::new("inv-1007", "Wonka Industries", 7500, "USD"),
                 store.clone(),
-                RunConfig::new().with_cancellation(token),
+                RunOptions::new().with_cancellation(token),
             )
             .await,
     );
@@ -551,8 +559,8 @@ async fn main() {
 }
 
 /// The run-level inputs every scenario's run shares: the tenant and the FX service.
-fn options() -> RunConfig {
-    RunConfig::new()
+fn options() -> RunOptions {
+    RunOptions::new()
         .with_metadata("tenant", "acme-eu")
         .with_service(Arc::new(FxRates))
 }
@@ -570,7 +578,7 @@ fn spawn_run(
     graph: &Arc<CompiledGraph<Invoice>>,
     store: &Arc<dyn CheckpointStore>,
     invoice: Invoice,
-    config: RunConfig,
+    config: RunOptions,
 ) -> tokio::task::JoinHandle<GraphExecutionResult<Invoice>> {
     let (graph, store) = (graph.clone(), store.clone());
     tokio::spawn(async move {
@@ -633,20 +641,21 @@ fn print_checkpoint(checkpoint: &Checkpoint) {
 
 fn describe(result: &GraphExecutionResult<Invoice>) -> String {
     match result {
-        GraphExecutionResult::Completed(_) => "Completed".to_string(),
+        GraphExecutionResult::Completed { .. } => "Completed".to_string(),
         GraphExecutionResult::Interrupted { suspended_node, .. } => {
             format!("Interrupted at {suspended_node}")
         }
-        GraphExecutionResult::Failed(error) => format!("Failed({error:?})"),
+        GraphExecutionResult::Failed { error, .. } => format!("Failed({error:?})"),
         GraphExecutionResult::Cancelled { node, reason, .. } => {
             format!("Cancelled at {node} ({reason:?})")
         }
+        _ => "another outcome".to_string(),
     }
 }
 
 fn expect_completed(result: GraphExecutionResult<Invoice>) -> Invoice {
     match result {
-        GraphExecutionResult::Completed(state) => state,
+        GraphExecutionResult::Completed { state, .. } => state,
         other => fail(&format!("expected Completed, got {}", describe(&other))),
     }
 }
@@ -770,7 +779,7 @@ fn build(f: &Arc<Fakes>, fraud_retries: u32) -> CompiledGraph<Invoice> {
                 f.loads.fetch_add(1, Ordering::SeqCst);
                 let rates = ctx
                     .service::<FxRates>()
-                    .expect("RunConfig::with_service supplies the FX rates");
+                    .expect("RunOptions::with_service supplies the FX rates");
                 let rate = rates.to_eur_basis_points(&invoice.currency).await;
                 invoice.amount_eur_cents = Some(invoice.amount_cents * rate / 10_000);
                 invoice
@@ -1080,7 +1089,7 @@ impl LedgerSdk {
     }
 }
 
-/// An FX service the run hands every async handler (`RunConfig::with_service`).
+/// An FX service the run hands every async handler (`RunOptions::with_service`).
 struct FxRates;
 
 impl FxRates {

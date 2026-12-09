@@ -39,7 +39,7 @@ names (`is_recovery`, `recover_stale`, `Debug` formatting of the final state).
   (`it is held by 'worker-1' until ...`): a lease is the only sign of life,
   and the worker might just be slow. Once the lease has expired the driver
   recovers the thread under its own lease (`worker-2`, token 2). With a lease
-  on `RecoverOptions::with_config`'s `RunConfig`, `with_stale_after` defaults
+  on `RecoverOptions::with_run`'s `RunOptions`, `with_stale_after` defaults
   to zero
 - **The claim.** The recovery first appends the crashed checkpoint again,
   conditional on the thread not having changed, with `strata.recoveries`
@@ -54,7 +54,7 @@ names (`is_recovery`, `recover_stale`, `Debug` formatting of the final state).
 - **`NodeContext::is_recovery()`** is true only for the re-run of `Charge`, and
   false again for `Ship`
 - **The recovery's run events** (through a `RunEventChannel` on the recovery's
-  `RunConfig::with_observer`): `RunStarted` (mode `RunMode::Recover`),
+  `RunOptions::with_observer`): `RunStarted` (mode `RunMode::Recover`),
   `LeaseAcquired`, the claim's `CheckpointSaved`, `Recovered` (at `[Charge]`,
   recoveries 1), then the nodes, a `CheckpointSaved` per node, and the
   `completed` one

@@ -7,9 +7,7 @@ puts `#[strata_tool]`s in a `ToolRegistry`. This demo puts a server's tools
 there too, next to a local one, and shows that the registry, middleware and a
 graph treat both the same.
 
-**Needs Strata `1.0.0-rc.1`.** `datalium-strata-mcp` is new in that release.
-Until it is on crates.io, this demo builds only against a local clone of
-`datalium/strata` (see [Run it](#run-it)).
+**Needs Strata `1.0.0`.** `datalium-strata-mcp` is new in that release.
 
 One program, two roles. Started with `--mcp-server`, it is a small MCP server
 called "warehouse" ([`src/server.rs`](src/server.rs)), written by hand for the
@@ -34,7 +32,7 @@ checks. Where the two engines differ, this README says so.
   and `delete_sku` `destructiveHint` (`McpTool::annotations`). The demo
   prints them, and the client decides what to expose: a server says what it
   likes about its tools
-- **Choosing and naming a server's tools.** `client.tool_set(McpToolOptions::new().include(["lookup_stock", "reserve"]).prefix("warehouse."))`
+- **Choosing and naming a server's tools.** `client.tool_set(McpToolOptions::new().with_include(["lookup_stock", "reserve"]).with_prefix("warehouse."))`
   takes two of the server's three tools, and `registry.register_mcp(..)`
   registers them next to the local `quote` tool, all or nothing. The
   destructive `delete_sku` is left out, so a dispatch of
@@ -88,16 +86,16 @@ checks. Where the two engines differ, this README says so.
 
 ## What it does *not* cover
 
-- **Streamable HTTP.** `McpServer::http(url)` (with `HttpServer::header` and
-  an access token hook, `access_token`) reaches a remote server. Its calls
+- **Streamable HTTP.** `McpServer::http(url)` (with `HttpServer::with_header`
+  and an access token hook, `with_access_token`) reaches a remote server. Its calls
   look the same to the registry. This demo stays offline
 - **Authorization.** A stdio server takes its credentials from its
   environment (`StdioServer::env`). Full OAuth 2.1 is not built
 - **A model.** See [`23-agent-tool-loop`](../23-agent-tool-loop) for
   `datalium-strata-ai`'s `Agent` driving a registry from a (scripted) model.
   MCP tools in that registry would be offered to the model like the others.
-  For an agent, `mcp_fault_classifier` makes the transient protocol failures
-  transient
+  An MCP tool's lost link, timeout or retryable HTTP status is a
+  `ToolCallFailed` marked `transient`, which an agent retries
 - **Resources, prompts, sampling, roots, elicitation and subscriptions.**
   Strata's client is for tools only
 - **Strata as an MCP server.** Strata is a client. The server here is the
@@ -108,35 +106,14 @@ checks. Where the two engines differ, this README says so.
 
 ## Run it
 
-Once `1.0.0-rc.1` is on crates.io:
-
 ```bash
 cargo run -p mcp-tools
 ```
 
-Until then, build against a local clone of `datalium/strata` next to this
-repo. Cargo's `--config` adds a `[patch.crates-io]` for each Strata crate
-without editing `Cargo.toml`. Put the flags after the subcommand, so
-`cargo clippy` gets them too:
-
-```bash
-S=../strata/rust
-cargo run -p mcp-tools \
-  --config "patch.crates-io.datalium-strata.path='$S/strata-core'" \
-  --config "patch.crates-io.datalium-strata-macros.path='$S/strata-macros'" \
-  --config "patch.crates-io.datalium-strata-memory.path='$S/strata-memory'" \
-  --config "patch.crates-io.datalium-strata-ai.path='$S/strata-ai'" \
-  --config "patch.crates-io.datalium-strata-host.path='$S/strata-host'" \
-  --config "patch.crates-io.datalium-strata-mcp.path='$S/strata-mcp'"
-```
-
-That changes `Cargo.lock`. Don't commit it.
-
 The demo checks every claim (the protocol version, the tools, the registry's
 names, the left-out tool, the audit log, the final state and the server's
 last line) and exits non-zero if one fails. Output of a real run, against
-`datalium/strata` `main` @ `253c104` (still version `0.9.0`, with the MCP
-client of #66):
+`datalium/strata` `main` @ `b18d2e8` (the `1.0.0` release):
 
 ```
 === 1. Connect: the demo starts itself as an MCP server, over stdio ===

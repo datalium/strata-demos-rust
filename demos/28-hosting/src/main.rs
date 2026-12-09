@@ -8,7 +8,7 @@
 //!   `StrataSettings`      read with serde from `strata.json` (the wake driver's
 //!                         interval, the run lease), with the SQLite file set in
 //!                         code: `settings.sqlite.open()` opens the store
-//!   `RunConfig`           `settings.runs.config()` (the lease) plus the
+//!   `RunOptions`           `settings.runs.config()` (the lease) plus the
 //!                         `Outbox` service the `Send` node reads
 //!   `Host`                `Host::new().with_clock(..).wake(graph, store, ..)`:
 //!                         a driver task that wakes threads whose timer is due,
@@ -44,7 +44,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use datalium_strata::checkpoint::GraphExecutionResult;
-use datalium_strata::context::{NodeContext, RunConfig};
+use datalium_strata::context::{NodeContext, RunOptions};
 use datalium_strata::graph::{CheckpointPolicy, CompileOptions, CompiledGraph, StateGraph};
 use datalium_strata::schema::{Checkpoint, CheckpointStatus, WaitKind};
 use datalium_strata::store::{CheckpointQuery, CheckpointStore};
@@ -405,7 +405,8 @@ async fn run(db_path: &Path) {
     );
     let status = host.status();
     match host.run(CancellationToken::new()).await {
-        Err(HostError(refusal)) => {
+        Err(error) => {
+            let refusal = error.message();
             println!("  Host::run with wake.batch_size = 0 refused: {refusal}");
             check(
                 refusal == "the wake driver's batch_size must be between 1 and 1000",
@@ -450,7 +451,7 @@ impl App {
         let host = Host::new().with_clock(clock.clock()).wake(
             graph.clone(),
             store.clone(),
-            settings.wake.clone().with_config(config.clone()),
+            settings.wake.clone().with_run(config.clone()),
         );
         let status = host.status();
         let shutdown = CancellationToken::new();
@@ -476,7 +477,7 @@ impl App {
 struct ReminderDesk {
     graph: Arc<CompiledGraph<Reminder>>,
     store: Arc<Switchable>,
-    config: RunConfig,
+    config: RunOptions,
 }
 
 impl ReminderDesk {
@@ -543,7 +544,8 @@ fn reminder_graph(with_orphan: bool) -> Result<CompiledGraph<Reminder>, StrataEr
 async fn readiness(app: &App) -> (String, String) {
     let store = match check_store(&*app.store, PROBE_TIMEOUT).await {
         StoreHealth::Healthy { .. } => "Healthy".to_string(),
-        StoreHealth::Unhealthy { error } => format!("Unhealthy ({error})"),
+        StoreHealth::Unhealthy { error, .. } => format!("Unhealthy ({error})"),
+        _ => "another state".to_string(),
     };
     let drivers = app.status.drivers();
     let failing = app.status.failing();

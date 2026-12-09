@@ -17,7 +17,7 @@ print the same.
 ## What it demonstrates
 
 - **Run metadata on every checkpoint, at every level** (scenario 1).
-  `RunConfig::with_metadata` is stamped on each checkpoint the run writes, and
+  `RunOptions::with_metadata` is stamped on each checkpoint the run writes, and
   on the nested checkpoint of a subgraph (`Work`) inside it. The graph is
   compiled with `CompileOptions::with_checkpointing(CheckpointPolicy::EveryNode)`
   (from `design/33-Durable-Execution.md`) so the thread's log
@@ -30,7 +30,7 @@ print the same.
 - **Reserved keys are refused** before anything is written: the engine's own
   keys (`error`, `error_kind`, `attempts`, `cancel_reason`) and anything under
   `strata.`. In Rust the refusal is the run's result,
-  `GraphExecutionResult::Failed(StrataError::ExecutionAborted(..))`, where .NET
+  `GraphExecutionResult::Failed { error: StrataError::ExecutionAborted(..), .. }`, where .NET
   throws an `ArgumentException`. The log shows why the prefix is kept: the
   engine already writes `strata.hops` (the hop count a resume continues from,
   `design/24-Loop-Circuit-Breaker.md`) into the same map
@@ -43,7 +43,7 @@ print the same.
   the rest. Each `RunEvent` has a `thread_id`, a `run_id`, a per-run
   `sequence` (1, 2, 3, ... with no gaps), a `node_path` and an `attempt`. The
   run id is a generated UUID v7 unless the caller supplies one
-  (`RunConfig::with_run_id`, here `resume-order-2001`); a run and its resume
+  (`RunOptions::with_run_id`, here `resume-order-2001`); a run and its resume
   are two runs, with two ids
 - **An observer can't fail or stall the run** (scenario 3). A Rust observer
   can't throw, so the buggy one panics on its first event: the engine catches

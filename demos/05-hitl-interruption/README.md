@@ -31,8 +31,9 @@ same story, same two transfers, same checks.
   (`design/19`). Both transfers show up, waiting at `PrepareWireTransfer`
 - **Typed overrides.** `HumanSignal::approve("jdoe@acme.io").with_override("amount", 4150.25)`
   writes a JSON number into the frozen state, so it fits the `f64` field.
-  The 0.3-era string map (`field_overrides`, now also
-  `.with_field_override(key, value)`) writes every value as a JSON string.
+  A string, `.with_override("amount", "4150.25")`, is written as a JSON
+  string, as the 0.3-era string map (`field_overrides`, deprecated in 1.0)
+  writes every value.
   Step 3 shows what that does to a number: the resume is refused with
   `StrataError::ExecutionAborted` before the checkpoint is stamped
   (`resumed_at` stays `None`), nothing runs, and the thread can still be

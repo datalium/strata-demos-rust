@@ -28,10 +28,10 @@ same story, same scenarios, same checks.
   something the engine has to undo
 - `NodeError::Transient` vs `NodeError::Fatal`: a timeout or a 503 is worth
   retrying; a declined card isn't
-- **Backoff.** `RecoveryPolicy::retry(3).with_backoff(200 ms, 2 s, Jitter::None)`
+- **Backoff.** `RecoveryPolicy::retry(3).with_backoff(200 ms, 2 s, BackoffJitter::None)`
   waits `initial × 2^(n−1)`, capped at `max`, before the n-th retry.
   Scenario 1's two timeouts wait 200 ms, then 400 ms. The default jitter is
-  `Jitter::Full` (a random wait in `[0, d]`); the demo turns it off so the
+  `BackoffJitter::Full` (a random wait in `[0, d]`); the demo turns it off so the
   numbers are stable
 - **A retry hint.** `NodeError::transient_after("gateway unavailable (503)", 30 s)`
   (the `TransientAfter` variant) carries a `Retry-After`. With a backoff set,
@@ -46,7 +46,7 @@ same story, same scenarios, same checks.
   `review_note`. Only a fallback's context carries it
 - **A fatal error skips retries and waits.** Scenario 3 makes one gateway
   call, schedules no retry, persists a `CheckpointStatus::Failed` checkpoint
-  and returns `GraphExecutionResult::Failed(StrataError::NodeFailed { .. })`
+  and returns `GraphExecutionResult::Failed { error: StrataError::NodeFailed { .. }, .. }`
 - **A durable `Failed` checkpoint.** `SqliteCheckpointStore` writes it to a
   real file, and a second, independent store instance reads it back: the last
   committed state (after `ValidateOrder`), the failed node as both
@@ -70,7 +70,7 @@ same story, same scenarios, same checks.
   engine's backoff sleeps auto-advance tokio's virtual clock and 4 s of
   waiting take no real time. The delays it prints come from the engine's
   `RunEventKind::RetryScheduled` events (a `RunEventChannel` passed with
-  `RunConfig::with_observer`), not from timing anything; scenario 1 also
+  `RunOptions::with_observer`), not from timing anything; scenario 1 also
   checks that the virtual clock moved exactly the sum of those delays. This is
   the Rust stand-in for the .NET twin's `FakeTimeProvider`, and the same
   technique as `rust/strata-core/tests/retry_backoff.rs` in `datalium/strata`. It needs tokio's

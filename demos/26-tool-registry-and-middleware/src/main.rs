@@ -29,7 +29,7 @@ use std::time::Duration;
 
 use datalium_strata::CancellationToken;
 use datalium_strata::checkpoint::GraphExecutionResult;
-use datalium_strata::context::{NodeContext, RunConfig};
+use datalium_strata::context::{NodeContext, RunOptions};
 use datalium_strata::graph::StateGraph;
 use datalium_strata::observability::{RunEvent, RunEventChannel, RunEventKind, ToolCallResult};
 use datalium_strata::prelude::*;
@@ -250,7 +250,7 @@ async fn main() {
         .expect("the graph is valid");
     let (observer, received) = RunEventChannel::new();
     let store: Arc<dyn CheckpointStore> = Arc::new(InMemoryCheckpointStore::new());
-    let config = RunConfig::new()
+    let config = RunOptions::new()
         .with_metadata("tenant", "acme")
         .with_metadata("ticket", "T-1001")
         .with_observer(observer)
@@ -260,7 +260,7 @@ async fn main() {
         .await;
     let events = drain(received).await;
     check(
-        matches!(run, GraphExecutionResult::Completed(_)),
+        matches!(run, GraphExecutionResult::Completed { .. }),
         "expected the run to complete",
     );
 
@@ -290,7 +290,7 @@ async fn main() {
     println!(
         "    service:    Backend {}",
         if seen.service::<Backend>().is_some() {
-            "(from RunConfig::with_service)"
+            "(from RunOptions::with_service)"
         } else {
             "missing"
         }
@@ -415,7 +415,7 @@ async fn main() {
     };
     let (observer, received) = RunEventChannel::new();
     let store: Arc<dyn CheckpointStore> = Arc::new(InMemoryCheckpointStore::new());
-    let config = RunConfig::new()
+    let config = RunOptions::new()
         .with_metadata("tenant", "acme")
         .with_observer(observer)
         .with_service(backend.clone());
@@ -424,7 +424,7 @@ async fn main() {
         .await;
     let events = drain(received).await;
     check(
-        matches!(run, GraphExecutionResult::Completed(_)),
+        matches!(run, GraphExecutionResult::Completed { .. }),
         "expected the run to complete",
     );
 

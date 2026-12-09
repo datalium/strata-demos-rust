@@ -1,7 +1,7 @@
 # 29 — run-scheduler
 
 The run scheduler (`design/40-Run-Scheduler.md`): a `RunScheduler`, given to a
-run through `RunConfig::with_scheduler`, admits runs to a fixed number of
+run through `RunOptions::with_scheduler`, admits runs to a fixed number of
 slots. A run waits for a slot before it loads or writes anything, and gives it
 back when `run_with` returns. Four scenarios, one rule each: strict priority, a
 reserved slot, per-tenant limits, and a bounded queue that sheds.
@@ -20,8 +20,8 @@ same four scenarios, same checks, same numbers.
 ## What it demonstrates
 
 - **Strict priority, first come first served within one** (scenario 1). One
-  slot (`SchedulerOptions::new(1)`), held by `blocker`. Five runs arrive with
-  `RunConfig::with_priority`: low-1 (p0), high-1 (p5), low-2 (p0), high-2 (p5),
+  slot (`RunSchedulerOptions::new(1)`), held by `blocker`. Five runs arrive with
+  `RunOptions::with_priority`: low-1 (p0), high-1 (p5), low-2 (p0), high-2 (p5),
   mid-1 (p2). As each slot holder finishes, the next to start is high-1,
   high-2, mid-1, low-1, low-2. The clock moves a minute per hand-over, so
   `RunEventKind::RunStarted { queued_for, .. }` reads exactly 1 to 5 minutes
@@ -34,8 +34,8 @@ same four scenarios, same checks, same numbers.
   frees up
 - **Tenant limits** (scenario 3). Four slots, `.with_tenant_limit(1)`,
   `.with_tenant_override("initech", 0)`. The tenant is the run's metadata
-  `tenant` (`RunConfig::with_metadata("tenant", ..)`; the key is
-  `SchedulerOptions::with_tenant_key`). acme-2 waits behind acme-1 with slots
+  `tenant` (`RunOptions::with_metadata("tenant", ..)`; the key is
+  `RunSchedulerOptions::with_tenant_key`). acme-2 waits behind acme-1 with slots
   free, and globex-1, which arrived after it, starts at once: a tenant at its
   limit holds back only its own runs. initech is paused (limit 0).
   `snapshot().tenants` shows each tenant's `TenantUsage { active, queued,
@@ -45,7 +45,7 @@ same four scenarios, same checks, same numbers.
 - **A bounded queue that sheds** (scenario 4). One slot, `.with_max_queued(2)`,
   two p0 runs waiting. A third p0 run outranks nobody, so it is refused on
   arrival: the run returns
-  `GraphExecutionResult::Failed(StrataError::NotAdmitted { reason: QueueFull, waited: 0ns })`.
+  `GraphExecutionResult::Failed { error: StrataError::NotAdmitted { reason: QueueFull, waited: 0ns }, .. }`.
   Thirty seconds later a p5 run arrives and sheds the lowest-ranked waiting run
   (lowest priority, latest arrival): report-b returns `NotAdmitted` with
   `Shed` after exactly 30 s. The demo prints `scheduler::NotAdmitted`'s
@@ -62,7 +62,7 @@ same four scenarios, same checks, same numbers.
 
 - **The result shape.** .NET returns a `GraphExecutionResult.NotAdmitted` case
   with `Reason`, `Waited` and `Message`; Rust returns `Failed` with
-  `StrataError::NotAdmitted { reason, waited }`, and `NotAdmitted`'s `Display`
+  `StrataError::NotAdmitted { reason, waited }`, and the error's `Display`
   is the message
 - **When a run joins the queue.** .NET's `RunAsync` takes its place in the
   queue during the call. Rust's `run_with` is an `async fn`, so the run joins
@@ -92,7 +92,7 @@ same four scenarios, same checks, same numbers.
 - **Drivers under a scheduler.** The wake and recovery drivers wait for a slot
   per thread and skip a thread that isn't admitted
 - **Hosting.** In `datalium-strata-host`, the wake and recovery drivers take a
-  `RunConfig` (which can carry the scheduler) and a priority of their own, and
+  `RunOptions` (which can carry the scheduler) and a priority of their own, and
   `Host::close_on_shutdown(scheduler)` closes the scheduler when the host
   stops, so a queued run is refused instead of holding up the shutdown. The
   host itself is in [`28-hosting`](../28-hosting)

@@ -18,7 +18,7 @@
 //! The clock: a freeze stamps its `wake_at` from `Utc::now()`, so every wait
 //! below is due a fixed delay after the moment the demo starts, `T`. Waking
 //! is the other way round: `wake_due(store, now)`, `LevelSignals::due_at(now)`
-//! and `ThreadQuery::due_by(now)` all take the caller's `now`, so the demo
+//! and `ThreadQuery::with_due_by(now)` all take the caller's `now`, so the demo
 //! passes `T + 3 h`, `T + 4 h 30`, `T + 25 h` and a day of waiting takes no
 //! time. Times are printed relative to `T`; the absolute ones are this run's.
 
@@ -29,11 +29,10 @@ use std::time::Duration;
 use chrono::{DateTime, SubsecRound, Utc};
 use datalium_strata::StrataError;
 use datalium_strata::checkpoint::{
-    CancelReason, CheckpointQuery, CheckpointStore, END_REASON_KEY, END_REQUESTED, END_TIMED_OUT,
-    ENDED_BY_KEY, EventSignal, GraphExecutionResult, HumanSignal, LevelSignals, ThreadEnd,
-    ThreadQuery, WakeReason,
+    CancelReason, CheckpointQuery, CheckpointStore, EventSignal, GraphExecutionResult, HumanSignal,
+    LevelSignals, ThreadEnd, ThreadQuery, WakeReason,
 };
-use datalium_strata::context::RunConfig;
+use datalium_strata::context::RunOptions;
 use datalium_strata::graph::{CompiledGraph, StateGraph};
 use datalium_strata::schema::{CheckpointStatus, CheckpointWait, WaitKind};
 use datalium_strata::streaming::StreamChunkType;
@@ -278,7 +277,7 @@ async fn main() {
                 "order-1004",
                 ThreadEnd::by("customer"),
                 store.clone(),
-                RunConfig::default(),
+                RunOptions::default(),
             )
             .await;
         let GraphExecutionResult::Cancelled { node, reason, .. } = result else {
@@ -291,10 +290,12 @@ async fn main() {
         let metadata = checkpoint.metadata.clone().unwrap_or_default();
         let get = |key: &str| metadata.get(key).cloned().unwrap_or_default();
         println!(
-            "  Ended at {node} ({reason:?}): status {:?}, {END_REASON_KEY}={}, {ENDED_BY_KEY}={}",
+            "  Ended at {node} ({reason:?}): status {:?}, {}={}, {}={}",
             checkpoint.status,
-            get(END_REASON_KEY),
-            get(ENDED_BY_KEY)
+            ThreadEnd::REASON_KEY,
+            get(ThreadEnd::REASON_KEY),
+            ThreadEnd::ENDED_BY_KEY,
+            get(ThreadEnd::ENDED_BY_KEY)
         );
         check(
             reason == CancelReason::Ended && node == "AwaitPayment",
@@ -305,7 +306,8 @@ async fn main() {
             "order-1004's checkpoint should be ended",
         );
         check(
-            get(END_REASON_KEY) == END_REQUESTED && get(ENDED_BY_KEY) == "customer",
+            get(ThreadEnd::REASON_KEY) == ThreadEnd::REQUESTED
+                && get(ThreadEnd::ENDED_BY_KEY) == "customer",
             "a caller's end should record 'requested' and who asked",
         );
         check(
@@ -336,7 +338,7 @@ async fn main() {
     {
         let store = shop.open();
         let due = due_now(&store, now).await;
-        println!("  Due now (ThreadQuery::due_by): {}", due.join(", "));
+        println!("  Due now (ThreadQuery::with_due_by): {}", due.join(", "));
         check(
             due == ["order-1003"],
             "only the unanswered fraud review should be due",
@@ -356,7 +358,7 @@ async fn main() {
             escalated.thread_id == "order-1003" && escalated.reason == WakeReason::Timeout,
             "order-1003's review should time out",
         );
-        let GraphExecutionResult::Completed(state) = &escalated.result else {
+        let GraphExecutionResult::Completed { state, .. } = &escalated.result else {
             fail("order-1003 should complete at its timeout route");
         };
         check(
@@ -393,26 +395,26 @@ async fn main() {
         println!(
             "  The application wakes order-1005 through its own resume_streaming(LevelSignals::due_at(now)):"
         );
-        let (handle, mut chunks) =
+        let mut run =
             orders
                 .clone()
                 .resume_streaming("order-1005", LevelSignals::due_at(now), store.clone());
         let mut seen = Vec::new();
-        while let Some(chunk) = chunks.recv().await {
+        while let Some(chunk) = run.recv().await {
             let kind = format!("{:?}", chunk.chunk_type);
             println!("    chunk {kind:<9} {}", chunk.node_name);
             if chunk.chunk_type != StreamChunkType::Token {
                 seen.push(format!("{kind}:{}", chunk.node_name));
             }
         }
-        let result = handle.await.expect("the woken run");
+        let result = run.result().await;
         println!("    -> {}", outcome(&result));
         check(
             seen == ["NodeStart:Ship", "NodeEnd:Ship"],
             "the woken run should stream from the node after the timer",
         );
         check(
-            matches!(&result, GraphExecutionResult::Completed(order) if order.shipped),
+            matches!(&result, GraphExecutionResult::Completed { state: order, .. } if order.shipped),
             "order-1005 should ship",
         );
 
@@ -462,7 +464,9 @@ async fn main() {
 
         // The engine's end records why, where the query port can filter on it.
         let timed_out = store
-            .list_threads(&ThreadQuery::default().with_metadata(END_REASON_KEY, END_TIMED_OUT))
+            .list_threads(
+                &ThreadQuery::default().with_metadata(ThreadEnd::REASON_KEY, ThreadEnd::TIMED_OUT),
+            )
             .await
             .unwrap();
         let ids: Vec<String> = timed_out
@@ -471,7 +475,9 @@ async fn main() {
             .map(|thread| thread.thread_id.clone())
             .collect();
         println!(
-            "  Threads with {END_REASON_KEY}={END_TIMED_OUT}: {}",
+            "  Threads with {}={}: {}",
+            ThreadEnd::REASON_KEY,
+            ThreadEnd::TIMED_OUT,
             ids.join(", ")
         );
         check(
@@ -683,7 +689,7 @@ fn parse(text: &str) -> DateTime<Utc> {
 
 async fn due_now(store: &Arc<SqliteCheckpointStore>, now: DateTime<Utc>) -> Vec<String> {
     let page = store
-        .list_threads(&ThreadQuery::default().due_by(now))
+        .list_threads(&ThreadQuery::default().with_due_by(now))
         .await
         .unwrap();
     // The listing is newest first, by wall-clock time; sort for stable output.
@@ -694,21 +700,27 @@ async fn due_now(store: &Arc<SqliteCheckpointStore>, now: DateTime<Utc>) -> Vec<
 
 fn outcome(result: &GraphExecutionResult<Order>) -> String {
     match result {
-        GraphExecutionResult::Completed(order) => format!("completed, {}", order.log.join(" / ")),
+        GraphExecutionResult::Completed { state: order, .. } => {
+            format!("completed, {}", order.log.join(" / "))
+        }
         GraphExecutionResult::Cancelled { reason, node, .. } => {
             format!("cancelled ({reason:?}) at {node}")
         }
         GraphExecutionResult::Interrupted { suspended_node, .. } => {
             format!("interrupted at {suspended_node}")
         }
-        GraphExecutionResult::Failed(error) => format!("failed: {error:?}"),
+        GraphExecutionResult::Failed { error, .. } => format!("failed: {error:?}"),
+        _ => "another outcome".to_string(),
     }
 }
 
 /// The message of a refusal: the engine refuses with `ExecutionAborted`.
 fn refused(result: GraphExecutionResult<Order>) -> String {
     match result {
-        GraphExecutionResult::Failed(StrataError::ExecutionAborted(message)) => message,
+        GraphExecutionResult::Failed {
+            error: StrataError::ExecutionAborted(message),
+            ..
+        } => message,
         other => fail(&format!("expected a refusal, got {}", outcome(&other))),
     }
 }

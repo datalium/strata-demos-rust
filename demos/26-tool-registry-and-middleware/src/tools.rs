@@ -5,7 +5,7 @@
 //! provider object, so a provider here is a module plus a function that lists
 //! its generated handles. A tool reaches its dependencies through the call's
 //! services (`ctx.service::<Backend>()`), which the caller puts on the context
-//! (`ToolCallContext::with_service`) or on the run (`RunConfig::with_service`,
+//! (`ToolCallContext::with_service`) or on the run (`RunOptions::with_service`,
 //! copied by `ToolCallContext::from(&node_ctx)`).
 
 use std::sync::{Arc, Mutex};

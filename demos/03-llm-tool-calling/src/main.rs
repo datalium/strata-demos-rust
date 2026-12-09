@@ -137,8 +137,8 @@ async fn main() -> ExitCode {
     };
 
     let completed = match graph.run("llm-thread", initial, store).await {
-        GraphExecutionResult::Completed(state) => state,
-        GraphExecutionResult::Failed(err) => {
+        GraphExecutionResult::Completed { state, .. } => state,
+        GraphExecutionResult::Failed { error: err, .. } => {
             eprintln!("graph execution failed: {err:?}");
             return ExitCode::FAILURE;
         }
@@ -213,6 +213,7 @@ fn tool_result_of<'a>(messages: &'a [Message], call_id: &str) -> Option<&'a str>
             Content::ToolResult {
                 call_id: id,
                 content,
+                ..
             } if id == call_id => Some(content.as_str()),
             _ => None,
         })

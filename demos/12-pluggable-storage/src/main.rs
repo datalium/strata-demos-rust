@@ -42,7 +42,6 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use chrono::Utc;
 use datalium_strata::StrataError;
 use datalium_strata::checkpoint::{
     CheckpointQuery, CheckpointStore, GraphExecutionResult, HumanSignal,
@@ -56,7 +55,9 @@ use datalium_strata_memory::history::{InMemoryHistoryStore, SqliteHistoryStore};
 use datalium_strata_memory::postgres_store::{PostgresCheckpointStore, PostgresHistoryStore};
 use datalium_strata_memory::redis_store::{RedisCheckpointStore, RedisHistoryStore};
 use datalium_strata_memory::retry::STORE_LABEL;
-use datalium_strata_memory::{Deltas, PostgresStoreOptions, RedisStoreOptions, SqliteStoreOptions};
+use datalium_strata_memory::{
+    DeltaOptions, PostgresStoreOptions, RedisStoreOptions, SqliteStoreOptions,
+};
 use serde::{Deserialize, Serialize};
 
 const RUNTIME: &str = "rust";
@@ -119,10 +120,11 @@ fn wire_transfer_graph() -> CompiledGraph<WireTransferState> {
 /// `GraphExecutionResult` has no `Debug`; say which variant came back.
 fn describe<S>(result: &GraphExecutionResult<S>) -> String {
     match result {
-        GraphExecutionResult::Completed(_) => "Completed".to_string(),
+        GraphExecutionResult::Completed { .. } => "Completed".to_string(),
         GraphExecutionResult::Interrupted { .. } => "Interrupted".to_string(),
-        GraphExecutionResult::Failed(err) => format!("Failed({})", error_text(err)),
+        GraphExecutionResult::Failed { error: err, .. } => format!("Failed({})", error_text(err)),
         GraphExecutionResult::Cancelled { reason, .. } => format!("Cancelled({reason:?})"),
+        _ => "another outcome".to_string(),
     }
 }
 
@@ -137,19 +139,14 @@ fn error_text(err: &StrataError) -> String {
 }
 
 /// The override is keyed by the *JSON* name (`approved_by`): it is merged into
-/// the frozen state's JSON before that is rehydrated (see demo 09). A
-/// `field_override` is written as a JSON string, as the .NET twin's
-/// `FieldOverrides` are.
+/// the frozen state's JSON before that is rehydrated (see demo 09). A string
+/// override is written as a JSON string, as the .NET twin's are.
 fn approval() -> HumanSignal {
-    HumanSignal::approve("token-xyz").with_field_override("approved_by", "compliance_officer_07")
+    HumanSignal::approve("token-xyz").with_override("approved_by", "compliance_officer_07")
 }
 
 fn message(role: MessageRole, text: &str) -> ChatMessage {
-    ChatMessage {
-        role,
-        content: Arc::from(text),
-        timestamp: Utc::now(),
-    }
+    ChatMessage::new(role, text)
 }
 
 fn check(condition: bool, what: &str) -> Result<(), String> {
@@ -227,7 +224,7 @@ impl Backend {
     /// Both retry a transient failure inside every call, this first connect
     /// included (`StoreRetry`'s default: 4 attempts with backoff,
     /// `design/34-Storage-Hardening.md`). Dropping a store closes it.
-    async fn open(&self, deltas: Option<Deltas>) -> Result<Stores, String> {
+    async fn open(&self, deltas: Option<DeltaOptions>) -> Result<Stores, String> {
         match self {
             Backend::InMemory => Ok(Stores::new(
                 InMemoryCheckpointStore::new(),
@@ -239,8 +236,8 @@ impl Backend {
                     options = options.with_deltas(deltas);
                 }
                 Ok(Stores::new(
-                    SqliteCheckpointStore::open_with(path, options).map_err(|e| e.0)?,
-                    SqliteHistoryStore::open(path).map_err(|e| e.0)?,
+                    SqliteCheckpointStore::open_with(path, options).map_err(|e| e.to_string())?,
+                    SqliteHistoryStore::open(path).map_err(|e| e.to_string())?,
                 ))
             }
             Backend::Postgres(url) => {
@@ -256,10 +253,10 @@ impl Backend {
                 }
                 let checkpoints = PostgresCheckpointStore::connect_with(url, options)
                     .await
-                    .map_err(|e| unreachable(e.0))?;
+                    .map_err(|e| unreachable(e.to_string()))?;
                 let history = PostgresHistoryStore::connect(url)
                     .await
-                    .map_err(|e| unreachable(e.0))?;
+                    .map_err(|e| unreachable(e.to_string()))?;
                 Ok(Stores::new(checkpoints, history))
             }
             Backend::Redis { url, prefix } => {
@@ -275,13 +272,13 @@ impl Backend {
                 }
                 let checkpoints = RedisCheckpointStore::connect_with(url, options)
                     .await
-                    .map_err(|e| unreachable(e.0))?;
+                    .map_err(|e| unreachable(e.to_string()))?;
                 let history = RedisHistoryStore::connect_with(
                     url,
                     RedisStoreOptions::new().with_prefix(prefix),
                 )
                 .await
-                .map_err(|e| unreachable(e.0))?;
+                .map_err(|e| unreachable(e.to_string()))?;
                 Ok(Stores::new(checkpoints, history))
             }
         }
@@ -344,7 +341,7 @@ async fn run_scenario(backend: &Backend, run_id: &str) -> Result<Row, String> {
             message(MessageRole::User, "Wire $4,200.50 to Acme Corp"),
         )
         .await
-        .map_err(|e| e.0)?;
+        .map_err(|e| e.to_string())?;
     first
         .history
         .append(
@@ -355,7 +352,7 @@ async fn run_scenario(backend: &Backend, run_id: &str) -> Result<Row, String> {
             ),
         )
         .await
-        .map_err(|e| e.0)?;
+        .map_err(|e| e.to_string())?;
 
     // "The process exits." A durable backend hands us nothing but its address;
     // the in-memory one takes its data with it.
@@ -369,7 +366,7 @@ async fn run_scenario(backend: &Backend, run_id: &str) -> Result<Row, String> {
                 .checkpoints
                 .load(&id)
                 .await
-                .map_err(|e| e.0)?
+                .map_err(|e| e.to_string())?
                 .is_none(),
             "a restarted in-memory store should have lost the checkpoint",
         )?;
@@ -381,7 +378,7 @@ async fn run_scenario(backend: &Backend, run_id: &str) -> Result<Row, String> {
         .resume(&id, approval(), second.checkpoints.clone())
         .await
     {
-        GraphExecutionResult::Completed(state) => state,
+        GraphExecutionResult::Completed { state, .. } => state,
         other => {
             return Err(format!(
                 "expected Completed on resume, got {}",
@@ -397,7 +394,7 @@ async fn run_scenario(backend: &Backend, run_id: &str) -> Result<Row, String> {
         .history
         .append(&id, message(MessageRole::Assistant, "Transfer executed."))
         .await
-        .map_err(|e| e.0)?;
+        .map_err(|e| e.to_string())?;
 
     // Process 3: read everything back through yet another connection.
     let third = if backend.durable() {
@@ -410,13 +407,17 @@ async fn run_scenario(backend: &Backend, run_id: &str) -> Result<Row, String> {
         .checkpoints
         .load(&id)
         .await
-        .map_err(|e| e.0)?
+        .map_err(|e| e.to_string())?
         .ok_or("no checkpoint after resume")?;
     check(
         latest.resumed_at.is_some() && latest.status == CheckpointStatus::Interrupted,
         "the latest checkpoint is the resumed one",
     )?;
-    let history = third.history.get_history(&id, 50).await.map_err(|e| e.0)?;
+    let history = third
+        .history
+        .get_history(&id, 50)
+        .await
+        .map_err(|e| e.to_string())?;
     let roles: Vec<MessageRole> = history.iter().map(|m| m.role).collect();
     check(
         roles
@@ -434,7 +435,7 @@ async fn run_scenario(backend: &Backend, run_id: &str) -> Result<Row, String> {
             wire_transfer_graph()
                 .resume(&id, approval(), third.checkpoints.clone())
                 .await,
-            GraphExecutionResult::Completed(_)
+            GraphExecutionResult::Completed { .. }
         ),
         "a second resume is refused",
     )?;
@@ -483,7 +484,7 @@ async fn concurrent_appends(backend: &Backend, session: &str) -> Result<usize, S
                             message(MessageRole::User, &format!("{writer}:{n}")),
                         )
                         .await
-                        .map_err(|e| e.0)?;
+                        .map_err(|e| e.to_string())?;
                 }
                 Ok::<(), String>(())
             })
@@ -499,7 +500,7 @@ async fn concurrent_appends(backend: &Backend, session: &str) -> Result<usize, S
         .history
         .get_history(session, WRITERS * EACH + 10)
         .await
-        .map_err(|e| e.0)?;
+        .map_err(|e| e.to_string())?;
     check(
         history.len() == WRITERS * EACH,
         "no concurrent append was lost",
@@ -518,7 +519,7 @@ async fn concurrent_appends(backend: &Backend, session: &str) -> Result<usize, S
     Ok(history.len())
 }
 
-// --- Deltas: one durable thread, written with deltas, read back without ------
+// --- DeltaOptions: one durable thread, written with deltas, read back without ------
 
 /// About 2 KB that no node changes: what a delta doesn't have to store again.
 fn default_terms() -> String {
@@ -576,7 +577,7 @@ async fn run_deltas(backend: &Backend, run_id: &str) -> Result<DeltaRow, String>
     let since = SIZES.mark();
 
     {
-        let writer = backend.open(Some(Deltas::new())).await?;
+        let writer = backend.open(Some(DeltaOptions::new())).await?;
         let result = ledger_graph()
             .run(
                 &id,
@@ -588,7 +589,7 @@ async fn run_deltas(backend: &Backend, run_id: &str) -> Result<DeltaRow, String>
             )
             .await;
         check(
-            matches!(result, GraphExecutionResult::Completed(_)),
+            matches!(result, GraphExecutionResult::Completed { .. }),
             &format!("the ledger run completes (got {})", describe(&result)),
         )?;
     }
@@ -598,13 +599,13 @@ async fn run_deltas(backend: &Backend, run_id: &str) -> Result<DeltaRow, String>
         .query
         .get_log(&id, None, 50)
         .await
-        .map_err(|e| e.0)?
+        .map_err(|e| e.to_string())?
         .entries;
     let latest = reader
         .checkpoints
         .load(&id)
         .await
-        .map_err(|e| e.0)?
+        .map_err(|e| e.to_string())?
         .ok_or("no checkpoint for the ledger")?;
 
     // Each row comes back whole: the unchanged terms, the entries written so
@@ -947,7 +948,11 @@ async fn freeze(backend: &Backend) -> Result<(), String> {
             "[rust] Prepared the transfer; waiting for approval.",
         ),
     ] {
-        stores.history.append(SHARED_ID, m).await.map_err(|e| e.0)?;
+        stores
+            .history
+            .append(SHARED_ID, m)
+            .await
+            .map_err(|e| e.to_string())?;
     }
     println!("  Appended 2 history messages.");
     println!();
@@ -966,7 +971,7 @@ async fn resume(backend: &Backend) -> Result<(), String> {
         .resume(SHARED_ID, approval(), stores.checkpoints.clone())
         .await
     {
-        GraphExecutionResult::Completed(state) => {
+        GraphExecutionResult::Completed { state, .. } => {
             println!("  Resumed and ran to completion.");
             println!("  Completed state: {state:?}");
             println!();
@@ -976,7 +981,7 @@ async fn resume(backend: &Backend) -> Result<(), String> {
                 state.executed_by.as_deref().unwrap_or("?")
             );
         }
-        GraphExecutionResult::Failed(err) => {
+        GraphExecutionResult::Failed { error: err, .. } => {
             return Err(format!(
                 "resume failed: {} (was this thread already resumed? run `freeze` again)",
                 error_text(&err)
@@ -991,14 +996,14 @@ async fn resume(backend: &Backend) -> Result<(), String> {
             message(MessageRole::Assistant, "[rust] Transfer executed."),
         )
         .await
-        .map_err(|e| e.0)?;
+        .map_err(|e| e.to_string())?;
     println!();
     print_history(
         &stores
             .history
             .get_history(SHARED_ID, 50)
             .await
-            .map_err(|e| e.0)?,
+            .map_err(|e| e.to_string())?,
     );
     Ok(())
 }

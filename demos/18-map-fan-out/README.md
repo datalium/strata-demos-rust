@@ -82,7 +82,7 @@ flight together, then lets everything through.
   `.compile()` with `CompilationFailed("map 'AuditLines' has a
   max_concurrency of 0; it must be at least 1")`, which the demo checks
 - **Results and errors are values**: `.compile()` returns a `Result`, a run
-  returns `GraphExecutionResult::Failed(StrataError::NodeFailed { node,
+  returns `GraphExecutionResult::Failed { error: StrataError::NodeFailed { node,
   attempts, message })`, and a failure's kind is the `NodeError` variant
   (`Fatal`, `Transient`, `TransientAfter`) rather than a `NodeException`
   factory. The demo prints kinds lowercase (`fatal`), as the checkpoint's
@@ -99,8 +99,8 @@ flight together, then lets everything through.
 
 ## What it does *not* cover
 
-- **Joins on a map** (`.with_join(Join::first_success())`,
-  `Join::first_matching(..)`, `Join::quorum(n)`): a map takes the same joins
+- **Joins on a map** (`.with_join(JoinPolicy::first_success())`,
+  `JoinPolicy::first_matching(..)`, `JoinPolicy::quorum(n)`): a map takes the same joins
   as a group, and demo [17](../17-parallel-joins) shows them on a group
 - **`.with_item_timeout(..)`, `.with_cancel_siblings_on_failure(false)`, and
   items winding down.** An item the map gives up on stops at its current

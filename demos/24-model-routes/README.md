@@ -42,10 +42,10 @@ It has the same six scenarios and the same checks. Where the engines differ:
   `cooling_down`, `half_open`), where .NET prints its enum names
   (`LostRace`, `CoolingDown`, `HalfOpen`)
 - **Method shapes.** A route is built with `ModelRoute::new(name)` and
-  `.candidate(...)`. An eligibility rule is `ModelCandidate::with_eligible`
+  `.with_candidate(...)`. An eligibility rule is `ModelCandidate::with_eligible`
   (it gets the request and `Option<&NodeContext>`). The breaker is
   `ModelHealthOptions::new().with_breaker(2, 60 s)`, and the backoff takes a
-  `Jitter` (`Jitter::None` here). The demo reads `ModelRouted` from a
+  `BackoffJitter` (`BackoffJitter::None` here). The demo reads `ModelRouted` from a
   `RunEventChannel` rather than from an observer of its own
 
 ## What it demonstrates
@@ -71,7 +71,7 @@ It has the same six scenarios and the same checks. Where the engines differ:
   when it is asked, while the hedge hangs. The 50 ms only decides when the
   hedge starts
 - **`with_eligible`** (scenario 4) skips a candidate for one request. Here the
-  rule reads the run's metadata (`plan`, set with `RunConfig::with_metadata`)
+  rule reads the run's metadata (`plan`, set with `RunOptions::with_metadata`)
   from the node's context: a paid request is answered by `frontier`, a free
   one sees `frontier` as `ineligible` with the rule's reason and is answered
   by `local`. The ineligible candidate isn't called
@@ -88,7 +88,7 @@ It has the same six scenarios and the same checks. Where the engines differ:
   8 s and 3 s. The route fails with `route_exhausted`, transient, and its hint
   is the **shortest** wait (3 s), when some candidate can be asked again. The
   node fails transiently with that hint (`NodeError::TransientAfter`). Its
-  policy, `retry(2).with_backoff(200 ms, 30 s, Jitter::None)`, waits the hint
+  policy, `retry(2).with_backoff(200 ms, 30 s, BackoffJitter::None)`, waits the hint
   instead of its own backoff (`RetryScheduled`'s `delay` is 3 s). Health
   persists across the retry: attempt 2 (`Ask#2`) skips `a`, which still has
   exactly 5 s of its cooldown to run, and `b` answers

@@ -49,13 +49,13 @@ through Redis (below).
   save. Redis uses `RedisCheckpointStore::connect_with(url,
   RedisStoreOptions::new().with_prefix(...))`. Every call either store makes,
   that first connect included, retries a transient failure inside the store
-  (`StoreRetry`: 4 attempts with backoff by default,
+  (`StoreRetryPolicy`: 4 attempts with backoff by default,
   `design/34-Storage-Hardening.md`). Dropping a store closes it
 - **Delta checkpoints, written by one store and read by another** (`design/41-Checkpoint-Efficiency.md`).
   After the matrix, each durable backend runs a six-node graph compiled with
   `CompileOptions::new().with_checkpointing(CheckpointPolicy::EveryNode)` (seven
   checkpoints: `running` before the first node and after each of the next five,
-  `completed` after the last) on a store opened with `with_deltas(Deltas::new())`.
+  `completed` after the last) on a store opened with `with_deltas(DeltaOptions::new())`.
   Five of the seven are stored as deltas (only the keys that changed), counted
   from the stores' own `strata.store.checkpoint.size` telemetry. A fresh store
   opened **without** deltas then reads the thread's whole log back through
@@ -79,7 +79,7 @@ through Redis (below).
   Rust SQL stores' whole-row average comes out a byte under the .NET twin's
   (2162 vs 2163). The rows as stored in Postgres are the same length either way
   (`JSONB`), see "What's actually stored"
-- **The approval** is `HumanSignal::approve("token-xyz").with_field_override("approved_by", ...)`:
+- **The approval** is `HumanSignal::approve("token-xyz").with_override("approved_by", ...)`:
   a string override, the counterpart of .NET's `FieldOverrides`
 
 ## What it took (work in Strata)

@@ -512,8 +512,8 @@ fn step(title: &str, first: bool) {
 
 fn completed<S>(result: GraphExecutionResult<S>, thread: &str) -> S {
     match result {
-        GraphExecutionResult::Completed(state) => state,
-        GraphExecutionResult::Failed(err) => {
+        GraphExecutionResult::Completed { state, .. } => state,
+        GraphExecutionResult::Failed { error: err, .. } => {
             fail(&format!("{thread}: expected Completed, got {err:?}"))
         }
         _ => fail(&format!("{thread}: expected Completed")),
@@ -523,8 +523,13 @@ fn completed<S>(result: GraphExecutionResult<S>, thread: &str) -> S {
 /// A refusal is `Failed(ExecutionAborted(why))`, returned before anything is written.
 fn refusal<S>(result: GraphExecutionResult<S>) -> String {
     match result {
-        GraphExecutionResult::Failed(StrataError::ExecutionAborted(message)) => message,
-        GraphExecutionResult::Failed(other) => fail(&format!("expected a refusal, got {other:?}")),
+        GraphExecutionResult::Failed {
+            error: StrataError::ExecutionAborted(message),
+            ..
+        } => message,
+        GraphExecutionResult::Failed { error: other, .. } => {
+            fail(&format!("expected a refusal, got {other:?}"))
+        }
         _ => fail("expected a refusal"),
     }
 }

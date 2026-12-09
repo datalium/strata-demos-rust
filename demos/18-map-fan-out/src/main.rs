@@ -40,7 +40,7 @@ use std::time::Duration;
 
 use datalium_strata::StrataError;
 use datalium_strata::checkpoint::GraphExecutionResult;
-use datalium_strata::context::{NodeContext, RunConfig};
+use datalium_strata::context::{NodeContext, RunOptions};
 use datalium_strata::graph::{CompiledGraph, NodeError, RecoveryPolicy, StateGraph};
 use datalium_strata::map::MapOptions;
 use datalium_strata::observability::{BranchResult, RunEvent, RunEventChannel, RunEventKind};
@@ -130,7 +130,7 @@ async fn scenario_1_fan_out() {
     let first = |wanted: fn(&RunEventKind) -> bool| events.iter().position(|e| wanted(&e.kind));
     check(
         first(|k| matches!(k, RunEventKind::MapExpanded { .. }))
-            < first(|k| matches!(k, RunEventKind::BranchStarted)),
+            < first(|k| matches!(k, RunEventKind::BranchStarted { .. })),
         "expected MapExpanded before the first item starts",
     );
     check(started == ids, "expected items to start in list order");
@@ -249,7 +249,7 @@ async fn scenario_2_bad_lists() {
             !events.iter().any(|e| {
                 matches!(
                     e.kind,
-                    RunEventKind::MapExpanded { .. } | RunEventKind::BranchStarted
+                    RunEventKind::MapExpanded { .. } | RunEventKind::BranchStarted { .. }
                 )
             }),
             "expected no MapExpanded and no item started",
@@ -927,7 +927,7 @@ async fn run_recorded(
             thread,
             start,
             store,
-            RunConfig::new().with_observer(observer),
+            RunOptions::new().with_observer(observer),
         )
         .await;
     let mut events = Vec::new();
@@ -942,7 +942,7 @@ fn map_expansions(events: &[RunEvent]) -> Vec<(u32, Vec<String>)> {
     events
         .iter()
         .filter_map(|e| match &e.kind {
-            RunEventKind::MapExpanded { keys } => Some((e.attempt.unwrap_or(0), keys.clone())),
+            RunEventKind::MapExpanded { keys, .. } => Some((e.attempt.unwrap_or(0), keys.clone())),
             _ => None,
         })
         .collect()
@@ -952,7 +952,7 @@ fn map_expansions(events: &[RunEvent]) -> Vec<(u32, Vec<String>)> {
 fn items_started(events: &[RunEvent]) -> Vec<String> {
     events
         .iter()
-        .filter(|e| matches!(e.kind, RunEventKind::BranchStarted))
+        .filter(|e| matches!(e.kind, RunEventKind::BranchStarted { .. }))
         .filter_map(|e| e.node_path.as_deref())
         .map(|path| path.trim_start_matches("AuditLines/").to_string())
         .collect()
@@ -991,8 +991,10 @@ fn kind_of(error: &NodeError) -> &'static str {
 
 fn expect_completed(result: GraphExecutionResult<Invoice>) -> Invoice {
     match result {
-        GraphExecutionResult::Completed(state) => state,
-        GraphExecutionResult::Failed(error) => fail(&format!("expected Completed, got {error:?}")),
+        GraphExecutionResult::Completed { state, .. } => state,
+        GraphExecutionResult::Failed { error, .. } => {
+            fail(&format!("expected Completed, got {error:?}"))
+        }
         _ => fail("expected Completed"),
     }
 }
@@ -1000,12 +1002,18 @@ fn expect_completed(result: GraphExecutionResult<Invoice>) -> Invoice {
 /// `(node, attempts, message)` of a node failure.
 fn expect_node_failed(result: GraphExecutionResult<Invoice>) -> (String, u32, String) {
     match result {
-        GraphExecutionResult::Failed(StrataError::NodeFailed {
-            node,
-            attempts,
-            message,
-        }) => (node, attempts, message),
-        GraphExecutionResult::Failed(error) => fail(&format!("expected NodeFailed, got {error:?}")),
+        GraphExecutionResult::Failed {
+            error:
+                StrataError::NodeFailed {
+                    node,
+                    attempts,
+                    message,
+                },
+            ..
+        } => (node, attempts, message),
+        GraphExecutionResult::Failed { error, .. } => {
+            fail(&format!("expected NodeFailed, got {error:?}"))
+        }
         _ => fail("expected NodeFailed"),
     }
 }

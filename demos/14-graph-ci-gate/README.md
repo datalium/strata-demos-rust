@@ -32,16 +32,19 @@ the same seven graphs, scenarios and checks, and byte-identical exports.
   (`OK` / `FAILED`) with its errors, and exits **1**. Then a table checking that
   for every graph the CLI (`--json` report) and `.compile()` return the *same*
   diagnostics
-- **Scenario 2 — a trap the export avoids.** A compiled graph's public
-  `definition` field holds only the edges the *executor* routes over. It has no
+- **Scenario 2 — a trap the export avoids.** The edges the *executor* routes
+  over don't include a recovery policy's fallback. With them alone there is no
   edge into `ManualReview`, so the CLI would call it an orphan of a graph
   `.compile()` accepted. `to_definition()` (on the builder or the compiled
-  graph) adds the fallback as a guarded `on_failure` edge, so both agree
+  graph) adds the fallback as a guarded `on_failure` edge, so both agree. In
+  0.9 a compiled graph's public `definition` field held just the routing
+  edges; 1.0 made it private, so the demo writes the routing edges as
+  `to_definition()` without its `on_failure` edge
 - **Scenario 3 — an interrupt boundary in the file**
   (`design/48-Boundaries-In-Definitions.md`). `payout-approval` marks `Approve`
   with `.add_interrupt_boundary_with_reject("Approve", "Refuse")`. The export
   writes `"interrupt": { "timeout_ms": null }` on that node
-  (`GraphNodeDef::interrupt`), the reject route as a guarded `on_reject` edge,
+  (`GraphNodeDefinition::interrupt`), the reject route as a guarded `on_reject` edge,
   and the level as `schema_version` `1.6.0` (the other six stay `1.0.0`).
   `strata graph view` prints the boundary and where a rejection goes
 - **Scenario 4 — the fix.** Three small changes (guard the retry edge, wire
@@ -57,7 +60,8 @@ the same seven graphs, scenarios and checks, and byte-identical exports.
   check
 - **Cross-language.** `--out <dir>` keeps the final export. The .NET twin
   writes **byte-identical** files for all seven graphs: checked with Strata 0.9
-  by running both demos with `--out` and `diff -r` of the two folders (clean)
+  by running both demos with `--out` and `diff -r` of the two folders (clean).
+  The Rust export is unchanged in 1.0 (`diff -r` against the 0.9 one: clean)
 
 ## What it does *not* cover
 
@@ -90,7 +94,7 @@ the same seven graphs, scenarios and checks, and byte-identical exports.
 Your repo needs one small program (a test, an example, a `build.rs`, a tool)
 that builds its graphs and writes `graph.to_definition()` as JSON — this demo's
 `export_all` is that program. Then, with the `strata` binary on the runner
-(the binary for its platform from the [`datalium/strata` release](https://github.com/datalium/strata/releases/tag/v0.9.0),
+(the binary for its platform from the [`datalium/strata` release](https://github.com/datalium/strata/releases/tag/v1.0.0),
 checked against `SHA256SUMS.txt`):
 
 ```yaml
@@ -107,8 +111,9 @@ cargo run -p graph-ci-gate -- --out ./graphs-rust     # also keep the final expo
 
 The demo runs the `strata` binary on your `PATH`, or the one
 `STRATA_BIN=/path/to/strata` names. The CLI is not on crates.io: download
-`strata-linux-x64`, `strata-macos-x64` or `strata-windows-x64.exe` from the
-[`v0.9.0` release](https://github.com/datalium/strata/releases/tag/v0.9.0), rename it to `strata`
+`strata-linux-x64`, `strata-linux-arm64`, `strata-macos-x64`, `strata-macos-arm64`
+or `strata-windows-x64.exe` from the
+[`v1.0.0` release](https://github.com/datalium/strata/releases/tag/v1.0.0), rename it to `strata`
 (`strata.exe` on Windows; `chmod +x` it elsewhere) and put it on the `PATH`.
 Without one, the demo stops and says where to get it.
 
@@ -125,7 +130,7 @@ last line of scenario 5 quotes the operating system's own error text; blank
 lines inside the indented CLI output are dropped, as in the .NET twin):
 
 ```
-Using the strata CLI: strata 0.9.0
+Using the strata CLI: strata 1.0.0
 
 == 1. A broken pull request: seven graphs exported, one CLI call ==
 
@@ -154,11 +159,11 @@ The CLI runs the same check as .compile() -- same diagnostics, every graph:
   import-job        STRATA_ERR_MISSING_ENTRY      STRATA_ERR_MISSING_ENTRY
   payout-approval   ok                            ok
 
-== 2. Why export with to_definition(), not the `definition` field ==
+== 2. Why export with to_definition(), not the routing edges alone ==
 
 order-pipeline's ManualReview node is reachable only through Charge's
-fallback. The compiled graph's `definition` field holds just the edges the
-executor routes over, so it has no edge into ManualReview:
+fallback. The edges the executor routes over don't include the fallback,
+so they have no edge into ManualReview:
 
   FAILED  trap\routing-edges-only.json  (1 structural error(s))
     [STRATA_ERR_ORPHAN] ManualReview: Node 'ManualReview' is isolated and unreachable from the entry point 'Validate'.
