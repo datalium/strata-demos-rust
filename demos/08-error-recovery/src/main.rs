@@ -48,8 +48,8 @@ use std::time::Duration;
 
 use datalium_strata::StrataError;
 use datalium_strata::checkpoint::{CheckpointStore, GraphExecutionResult, HumanSignal};
-use datalium_strata::context::{NodeContext, RunConfig};
-use datalium_strata::graph::{CompiledGraph, Jitter, NodeError, RecoveryPolicy, StateGraph};
+use datalium_strata::context::{NodeContext, RunOptions};
+use datalium_strata::graph::{BackoffJitter, CompiledGraph, NodeError, RecoveryPolicy, StateGraph};
 use datalium_strata::observability::{RunEventChannel, RunEventKind};
 use datalium_strata::schema::CheckpointStatus;
 use datalium_strata_memory::checkpoint::SqliteCheckpointStore;
@@ -231,7 +231,7 @@ async fn run_observed(
             thread_id,
             initial,
             store,
-            RunConfig::new().with_observer(observer),
+            RunOptions::new().with_observer(observer),
         )
         .await;
     // The run has returned, so every event it produced is already queued.
@@ -289,7 +289,7 @@ fn check(ok: bool, what: &str) {
 
 fn expect_completed(result: GraphExecutionResult<OrderState>) -> OrderState {
     match result {
-        GraphExecutionResult::Completed(state) => state,
+        GraphExecutionResult::Completed { state, .. } => state,
         other => {
             eprintln!("check failed: expected Completed, got {}", describe(&other));
             std::process::exit(1);
@@ -299,12 +299,13 @@ fn expect_completed(result: GraphExecutionResult<OrderState>) -> OrderState {
 
 fn describe(result: &GraphExecutionResult<OrderState>) -> String {
     match result {
-        GraphExecutionResult::Completed(_) => "Completed".to_string(),
+        GraphExecutionResult::Completed { .. } => "Completed".to_string(),
         GraphExecutionResult::Interrupted { .. } => "Interrupted".to_string(),
-        GraphExecutionResult::Failed(err) => format!("Failed({err:?})"),
+        GraphExecutionResult::Failed { error: err, .. } => format!("Failed({err:?})"),
         GraphExecutionResult::Cancelled { node, reason, .. } => {
             format!("Cancelled({node}, {reason:?})")
         }
+        _ => "another outcome".to_string(),
     }
 }
 
@@ -317,7 +318,7 @@ async fn main() {
     // Exponential backoff: the n-th retry waits 200 ms x 2^(n-1), capped at
     // 2 s. The default jitter is Full (a random wait in [0, d]); the demo
     // turns it off so the numbers are stable.
-    let backoff = RecoveryPolicy::retry(3).with_backoff(ms(200), ms(2000), Jitter::None);
+    let backoff = RecoveryPolicy::retry(3).with_backoff(ms(200), ms(2000), BackoffJitter::None);
 
     // --- Scenarios 1-3, all against store instance #1. ---
 
@@ -383,11 +384,9 @@ async fn main() {
         "=== Scenario 2: rate limited (Retry-After: 30s) -- retry(2), same backoff, fallback '{FALLBACK}' ==="
     );
     let gateway = PaymentGateway::new(Outage::RateLimited);
-    let policy = RecoveryPolicy {
-        max_retries: 2,
-        ..backoff.clone()
-    }
-    .with_fallback(FALLBACK);
+    let mut policy = backoff.clone();
+    policy.max_retries = 2;
+    let policy = policy.with_fallback(FALLBACK);
     let graph = order_graph(gateway.clone(), Arc::default(), policy);
     let (result, delays) = run_observed(
         &graph,
@@ -438,11 +437,15 @@ async fn main() {
     )
     .await;
     match result {
-        GraphExecutionResult::Failed(StrataError::NodeFailed {
-            node,
-            attempts,
-            message,
-        }) => {
+        GraphExecutionResult::Failed {
+            error:
+                StrataError::NodeFailed {
+                    node,
+                    attempts,
+                    message,
+                },
+            ..
+        } => {
             println!(
                 "  Failed: node '{node}' gave up after {attempts} attempt(s) -- '{message}'. Retries scheduled: {}.",
                 delays.len()
@@ -546,7 +549,10 @@ async fn main() {
         .resume("order-1003", fix, store_2.clone())
         .await
     {
-        GraphExecutionResult::Failed(StrataError::ExecutionAborted(message)) => {
+        GraphExecutionResult::Failed {
+            error: StrataError::ExecutionAborted(message),
+            ..
+        } => {
             println!("  Resuming the same checkpoint again is refused: {message}");
             check(
                 message.contains("already resumed"),

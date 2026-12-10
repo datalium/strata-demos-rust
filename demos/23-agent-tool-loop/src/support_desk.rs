@@ -1,9 +1,9 @@
 //! A small support desk: an order book, a shipping tracker, a refund gateway
 //! and an account service, as four tools. Three are `#[strata_tool]` functions;
-//! the refund gateway is a hand-written `StrataTool`, because it has to say why
-//! it failed (see [`RefundsIssueTool`]).
+//! the refund gateway is a hand-written `StrataTool` that says why it failed
+//! (see [`RefundsIssueTool`]).
 //!
-//! The desk is a run service (`RunConfig::with_service`): each tool takes the
+//! The desk is a run service (`RunOptions::with_service`): each tool takes the
 //! call's `ToolCallContext` and finds the desk in it, so each scenario gets a
 //! fresh desk and can count what ran. That is the Rust way to give tools state;
 //! a `#[strata_tool]` is a free function, not a method.
@@ -154,12 +154,13 @@ pub struct RefundArgs {
 
 /// `refunds.issue`, written by hand rather than with `#[strata_tool]`.
 ///
-/// A `#[strata_tool]` function's own error is dropped by the generated code:
-/// the registry sees `ToolExecutionFailure`, and the agent can only say `tool
-/// 'refunds.issue' failed: the tool returned an error`. A tool whose failure
-/// has to say why returns `StrataError::ToolCallFailed { tool, message }`, and
-/// for that it implements `StrataTool` itself, reusing the derived schema of
-/// its arguments.
+/// A tool written by hand implements `execute_with`, which gets the call's
+/// `ToolCallContext` (the context-free `execute` calls it with an empty one),
+/// and reuses the derived schema of its arguments. Its failure says why:
+/// `StrataError::tool_call_failed(tool, message)`. Since 1.0 a
+/// `#[strata_tool]` function's own error reaches the agent too; before, the
+/// generated code turned it into `ToolExecutionFailure`, and the agent could
+/// only say `tool 'refunds.issue' failed: the tool returned an error`.
 pub struct RefundsIssueTool;
 
 impl StrataTool for RefundsIssueTool {
@@ -173,10 +174,6 @@ impl StrataTool for RefundsIssueTool {
             "description": "Refunds an amount of an order to the customer's card. Returns the refund id.",
             "parameters": RefundArgs::json_schema(),
         })
-    }
-
-    fn execute<'a>(&'a self, raw_args: &'a str) -> BoxFuture<'a, Result<String, StrataError>> {
-        self.execute_with(raw_args, ToolCallContext::default())
     }
 
     fn execute_with<'a>(
@@ -195,10 +192,7 @@ impl StrataTool for RefundsIssueTool {
                 args.order_id, args.amount, args.reason
             ));
             if let Some(message) = &desk.gateway_failure {
-                return Err(StrataError::ToolCallFailed {
-                    tool: self.name().to_string(),
-                    message: message.clone(),
-                });
+                return Err(StrataError::tool_call_failed(self.name(), message.clone()));
             }
             let mut ledger = desk.ledger.lock().unwrap();
             let id = format!("RF-{:04}", ledger.refunds.len() + 1);

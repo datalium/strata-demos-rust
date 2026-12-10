@@ -36,10 +36,12 @@ async fn main() {
     };
 
     match graph.run("hello-thread", initial, store).await {
-        GraphExecutionResult::Completed(state) => {
+        GraphExecutionResult::Completed { state, .. } => {
             println!("{}", state.greeting.expect("Greet node always sets this"));
         }
-        GraphExecutionResult::Failed(err) => panic!("graph execution failed: {err:?}"),
+        GraphExecutionResult::Failed { error: err, .. } => {
+            panic!("graph execution failed: {err:?}")
+        }
         _ => unreachable!("no interrupt boundary, wait or cancellation in this graph"),
     }
 }

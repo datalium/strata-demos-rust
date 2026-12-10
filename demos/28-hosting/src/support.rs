@@ -46,8 +46,8 @@ impl Switchable {
 
     fn up(&self) -> Result<(), CheckpointStoreError> {
         if self.down.load(Ordering::SeqCst) {
-            Err(CheckpointStoreError(
-                "the database is unreachable (the demo's simulated outage)".to_string(),
+            Err(CheckpointStoreError::new(
+                "the database is unreachable (the demo's simulated outage)",
             ))
         } else {
             Ok(())

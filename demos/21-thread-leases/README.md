@@ -3,7 +3,7 @@
 Thread leases with fencing (`design/32-Thread-Leases.md`, SG-12). Two workers
 get the same invoice, as happens when a queue redelivers a message whose first
 consumer went quiet. Each runs with
-`RunConfig::new().with_lease(LeaseOptions::new(owner, ttl))`. The lease is kept
+`RunOptions::new().with_lease(LeaseOptions::new(owner, ttl))`. The lease is kept
 in the checkpoint store, and every checkpoint is saved under it. Its token is
 a per-thread counter, and a save is written only if the token is still the
 thread's latest. So one worker runs the thread at a time, and a worker that

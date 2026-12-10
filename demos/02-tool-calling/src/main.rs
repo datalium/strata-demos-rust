@@ -44,9 +44,10 @@ async fn add(args: AddArgs, ctx: ToolCallContext) -> Result<String, StrataError>
     let (Some(thread), Some(node), Some(attempt)) =
         (ctx.thread_id(), ctx.node_path(), ctx.attempt())
     else {
-        return Err(StrataError::ToolExecutionFailure(
-            "add needs a caller: dispatch it with a ToolCallContext".to_string(),
-        ));
+        return Err(StrataError::ToolCallDenied {
+            tool: "add".to_string(),
+            reason: "add needs a caller: dispatch it with a ToolCallContext".to_string(),
+        });
     };
 
     println!("[add] called by node '{node}' on thread '{thread}', attempt {attempt}");
@@ -91,12 +92,14 @@ async fn main() {
     };
 
     match graph.run("calc-thread", initial, store).await {
-        GraphExecutionResult::Completed(state) => {
+        GraphExecutionResult::Completed { state, .. } => {
             let sum = state.sum.expect("Add node always sets this");
             println!("{} + {} = {}", state.a, state.b, sum);
             check(sum == 8.0, "the tool's sum came back into the state");
         }
-        GraphExecutionResult::Failed(err) => panic!("graph execution failed: {err:?}"),
+        GraphExecutionResult::Failed { error: err, .. } => {
+            panic!("graph execution failed: {err:?}")
+        }
         _ => unreachable!("no interrupt boundary, wait or cancellation in this graph"),
     }
 
@@ -117,12 +120,12 @@ async fn main() {
     );
 
     // Outside a node, the context-free `dispatch` gives the tool nothing to
-    // audit, and it refuses. The generated wrapper reports any error the tool
-    // returns as `ToolExecutionFailure(<tool name>)`.
+    // audit, and it refuses. The generated wrapper passes a `StrataError` the
+    // tool returns through unchanged, reason and all.
     let refused = tools.dispatch("add", r#"{"a": 1, "b": 2}"#).await;
     println!("dispatch without a context: {refused:?}");
     check(
-        matches!(&refused, Err(StrataError::ToolExecutionFailure(name)) if name == "add"),
+        matches!(&refused, Err(StrataError::ToolCallDenied { tool, .. }) if tool == "add"),
         "a call with no caller is refused",
     );
 }

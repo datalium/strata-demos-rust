@@ -13,12 +13,12 @@
 //! process after a restart: it finds the waiting transfers with the query port
 //! (`CheckpointQuery::list_threads`) and answers them.
 //!
-//! What the answer carries, in 0.9:
+//! What the answer carries, in 1.0:
 //! - Typed overrides. `HumanSignal::approve(reviewer).with_override("amount", 4150.25)`
-//!   writes a JSON number, so it fits an `f64` field. The string-only
-//!   `with_field_override` (the 0.3-era `field_overrides` map) writes
-//!   `"4150.25"`, which doesn't fit, and the engine refuses it before touching
-//!   the checkpoint.
+//!   writes a JSON number, so it fits an `f64` field. A string,
+//!   `with_override("amount", "4150.25")` (or the deprecated string-only
+//!   `with_field_override`), writes `"4150.25"`, which doesn't fit, and the
+//!   engine refuses it before touching the checkpoint.
 //! - A recorded decision. The resume records who answered as a
 //!   `HumanDecision`, and the nodes after the boundary read it from
 //!   `NodeContext::decision()`. The audit trail comes from the engine, not
@@ -229,9 +229,12 @@ async fn main() {
     println!(
         "=== Step 3: a string override for an f64 field is refused before the checkpoint is touched ==="
     );
-    let stringly = HumanSignal::approve("jdoe@acme.io").with_field_override("amount", "4150.25");
+    let stringly = HumanSignal::approve("jdoe@acme.io").with_override("amount", "4150.25");
     match graph.resume(ACME_THREAD, stringly, restarted.clone()).await {
-        GraphExecutionResult::Failed(StrataError::ExecutionAborted(message)) => {
+        GraphExecutionResult::Failed {
+            error: StrataError::ExecutionAborted(message),
+            ..
+        } => {
             println!("  Refused: {message}");
         }
         other => fail(&format!(
@@ -380,18 +383,19 @@ fn describe(decision: &HumanDecision) -> String {
 
 fn describe_result<S>(result: &GraphExecutionResult<S>) -> String {
     match result {
-        GraphExecutionResult::Completed(_) => "Completed".to_string(),
+        GraphExecutionResult::Completed { .. } => "Completed".to_string(),
         GraphExecutionResult::Interrupted { suspended_node, .. } => {
             format!("Interrupted at {suspended_node}")
         }
-        GraphExecutionResult::Failed(err) => format!("Failed({err:?})"),
+        GraphExecutionResult::Failed { error: err, .. } => format!("Failed({err:?})"),
         GraphExecutionResult::Cancelled { node, .. } => format!("Cancelled at {node}"),
+        _ => "another outcome".to_string(),
     }
 }
 
 fn completed<S>(result: GraphExecutionResult<S>) -> S {
     match result {
-        GraphExecutionResult::Completed(state) => state,
+        GraphExecutionResult::Completed { state, .. } => state,
         other => fail(&format!(
             "expected Completed, got: {}",
             describe_result(&other)

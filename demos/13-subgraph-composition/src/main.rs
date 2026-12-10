@@ -630,11 +630,15 @@ async fn main() {
         .run("ticket-5", Ticket::new("My wifi is down"), store.clone())
         .await
     {
-        GraphExecutionResult::Failed(StrataError::NodeFailed {
-            node,
-            attempts,
-            message,
-        }) => {
+        GraphExecutionResult::Failed {
+            error:
+                StrataError::NodeFailed {
+                    node,
+                    attempts,
+                    message,
+                },
+            ..
+        } => {
             println!("  Failed: '{node}' gave up after {attempts} attempt(s):");
             println!("    {message}");
             println!(
@@ -952,7 +956,10 @@ async fn main() {
         .resume("ticket-6", HumanSignal::approve("x"), store.clone())
         .await
     {
-        GraphExecutionResult::Failed(StrataError::ExecutionAborted(message)) => {
+        GraphExecutionResult::Failed {
+            error: StrataError::ExecutionAborted(message),
+            ..
+        } => {
             println!("  Resuming the same checkpoint again is refused: {message}");
             check(
                 message == "checkpoint for thread 'ticket-6' was already resumed",
@@ -1079,17 +1086,18 @@ fn node_names(definition: &GraphDefinition) -> Vec<String> {
 
 fn completed(result: GraphExecutionResult<Ticket>) -> Ticket {
     match result {
-        GraphExecutionResult::Completed(ticket) => ticket,
+        GraphExecutionResult::Completed { state: ticket, .. } => ticket,
         other => fail(&format!("expected Completed, got {}", describe(&other))),
     }
 }
 
 fn describe(result: &GraphExecutionResult<Ticket>) -> String {
     match result {
-        GraphExecutionResult::Completed(_) => "Completed".to_string(),
+        GraphExecutionResult::Completed { .. } => "Completed".to_string(),
         GraphExecutionResult::Interrupted { .. } => "Interrupted".to_string(),
-        GraphExecutionResult::Failed(err) => format!("Failed({err:?})"),
+        GraphExecutionResult::Failed { error: err, .. } => format!("Failed({err:?})"),
         GraphExecutionResult::Cancelled { node, .. } => format!("Cancelled at '{node}'"),
+        _ => "another outcome".to_string(),
     }
 }
 

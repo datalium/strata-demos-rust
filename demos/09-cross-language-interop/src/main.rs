@@ -32,7 +32,6 @@
 //! Everything that crosses the wire -- thread id, state field names, default
 //! path, mode names -- must stay in step with the twin.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -147,6 +146,7 @@ async fn freeze(path: &Path) -> Result<(), String> {
             frozen_state,
             waiting_at,
             wait,
+            ..
         } => {
             println!(
                 "  Interrupted at '{suspended_node}' (thread '{thread_id}'); next node on resume: '{next_node}'"
@@ -169,15 +169,16 @@ async fn freeze(path: &Path) -> Result<(), String> {
                 "the frozen state is stamped by this runtime and not yet executed",
             )?;
         }
-        GraphExecutionResult::Completed(_) => {
+        GraphExecutionResult::Completed { .. } => {
             return Err("expected Interrupted, got Completed".into());
         }
-        GraphExecutionResult::Failed(err) => {
+        GraphExecutionResult::Failed { error: err, .. } => {
             return Err(format!("graph execution failed: {}", describe(&err)));
         }
         GraphExecutionResult::Cancelled { .. } => {
             return Err("expected Interrupted, got Cancelled".into());
         }
+        _ => return Err("expected Interrupted, got another outcome".into()),
     }
 
     println!();
@@ -197,15 +198,10 @@ async fn resume(path: &Path) -> Result<(), String> {
     // The override is keyed by the *JSON* name (`approved_by`): it is merged
     // into the frozen state's JSON before that is deserialized, whichever
     // runtime wrote it.
-    let signal = HumanSignal {
-        is_approved: true,
-        reviewer_token: "token-xyz".to_string(),
-        field_overrides: HashMap::from([("approved_by".to_string(), APPROVER.to_string())]),
-        ..HumanSignal::default()
-    };
+    let signal = HumanSignal::approve("token-xyz").with_override("approved_by", APPROVER);
 
     match wire_transfer_graph().resume(THREAD_ID, signal, store).await {
-        GraphExecutionResult::Completed(state) => {
+        GraphExecutionResult::Completed { state, .. } => {
             println!("  Resumed and ran to completion.");
             println!("  Completed state: {state:?}");
             println!();
@@ -232,7 +228,7 @@ async fn resume(path: &Path) -> Result<(), String> {
             )?;
             Ok(())
         }
-        GraphExecutionResult::Failed(err) => Err(format!(
+        GraphExecutionResult::Failed { error: err, .. } => Err(format!(
             "resume failed: {} (was this thread already resumed? run `freeze` again)",
             describe(&err)
         )),
@@ -240,6 +236,7 @@ async fn resume(path: &Path) -> Result<(), String> {
             Err("expected Completed, got Interrupted".into())
         }
         GraphExecutionResult::Cancelled { .. } => Err("expected Completed, got Cancelled".into()),
+        _ => Err("expected Completed, got another outcome".into()),
     }
 }
 

@@ -108,22 +108,19 @@ impl ScriptedModel {
             "tool_calls"
         };
         for (index, (id, name, arguments)) in reply.calls.into_iter().enumerate() {
-            updates.push(ChatUpdate::ToolCall {
+            updates.push(ChatUpdate::tool_call(
                 index,
-                id: Some(id),
-                name: Some(name),
+                Some(id),
+                Some(name),
                 arguments,
-            });
+            ));
         }
         updates.push(ChatUpdate::Usage(ModelUsage::new(
             Some(input),
             Some(output),
         )));
         updates.push(ChatUpdate::Finish(finish.to_string()));
-        updates.push(ChatUpdate::Meta {
-            model: Some(model),
-            id: None,
-        });
+        updates.push(ChatUpdate::meta(Some(model), None));
         Ok(updates)
     }
 }
@@ -173,6 +170,7 @@ pub fn tool_result<'a>(conversation: &'a [Message], call_id: &str) -> &'a str {
             Content::ToolResult {
                 call_id: id,
                 content,
+                ..
             } if id == call_id => Some(content.as_str()),
             _ => None,
         })

@@ -23,8 +23,9 @@ the only demos that do. Its .NET twin is
   folds the `ChatResponse` into the next state (`response.text()`).
   `ModelNodeOptions::new().with_max_tokens(200)` limits the answer (sent as
   OpenAI's `max_completion_tokens`)
-- `Arc<CompiledGraph>::run_streaming(...)` returning
-  `(JoinHandle<GraphExecutionResult<S>>, mpsc::Receiver<StreamChunk>)`.
+- `Arc<CompiledGraph>::run_streaming(...)` returning a `StreamingRun<S>`:
+  `run.recv()` gives the chunks, then `run.result().await` the
+  `GraphExecutionResult<S>`.
   Because the run streams, the model node's `NodeContext` has a stream, and
   `complete_with` calls the client's `stream` instead of `complete`. Under
   `run` the same node makes one plain request
@@ -35,7 +36,7 @@ the only demos that do. Its .NET twin is
   `SummarizeAnswer` is a plain `add_node` after the model node, and it reads
   the whole answer from the state
 - A `RecoveryPolicy` on the model node
-  (`RecoveryPolicy::retry(2).with_backoff(1s, 10s, Jitter::Full)`). A
+  (`RecoveryPolicy::retry(2).with_backoff(1s, 10s, BackoffJitter::Full)`). A
   transient fault (429, 5xx, a stream that breaks part-way) would retry the
   node after the provider's retry hint, and the stream would carry a `Retry`
   chunk before the new attempt's tokens. The consumer clears what it
@@ -45,19 +46,19 @@ the only demos that do. Its .NET twin is
   status as a **fatal** `ChatError` (any 4xx except 408, 409 and 429 is the
   request's fault, `is_transient_status`), which becomes a
   `NodeError::Fatal`, so the run ends
-  `Failed(StrataError::NodeFailed { attempts: 1, .. })`, the policy's two
+  `Failed { error: StrataError::NodeFailed { attempts: 1, .. }, .. }`, the policy's two
   retries unused, and the stream has no `Retry` and no `Token` chunks. The
   fault is real, from OpenAI, not a fake
 - The client does no retrying of its own, so the node's policy is the only
   one retrying, as design/44 advises
 
 Where it differs from the .NET twin: the run ends
-`GraphExecutionResult::Failed(StrataError::NodeFailed { .. })` rather than a
+`GraphExecutionResult::Failed { error: StrataError::NodeFailed { .. }, .. }` rather than a
 `NodeFailed` result of its own; the failure message is the Rust client's
 (`model call failed (404): 404 Not Found: <OpenAI's message>`), and the demo
 checks only its `model call failed (4` prefix, as the .NET twin does;
 `answer_char_count` counts Unicode scalar values (`chars()`), where .NET
-counts UTF-16 code units. `with_backoff` takes its `Jitter` explicitly
+counts UTF-16 code units. `with_backoff` takes its `BackoffJitter` explicitly
 (`Full`, the .NET default).
 
 ## What it does *not* cover

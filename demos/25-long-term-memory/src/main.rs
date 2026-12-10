@@ -27,7 +27,7 @@ use std::time::Duration;
 use chrono::{DateTime, TimeDelta, TimeZone, Utc};
 use datalium_strata::BoxFuture;
 use datalium_strata::checkpoint::GraphExecutionResult;
-use datalium_strata::context::{NodeContext, RunConfig};
+use datalium_strata::context::{NodeContext, RunOptions};
 use datalium_strata::graph::{CompiledGraph, StateGraph};
 use datalium_strata::memory::{
     InMemoryMemoryStore, MemoryKey, MemoryMatch, MemoryPurge, MemoryQuery, MemoryRetention,
@@ -327,7 +327,7 @@ async fn main() {
         "=== Step 3: filters -- metadata, minimum similarity, limit, excluded ids, namespace ==="
     );
     const QUERY: &str = "pods out of memory killed";
-    let acme = || RecallOptions::new().tenant("acme");
+    let acme = || RecallOptions::new().with_tenant("acme");
     let all = recall(&memory, QUERY, acme(), "everything (limit 10)").await;
     let by_search = recall(
         &memory,
@@ -339,16 +339,16 @@ async fn main() {
     let close = recall(
         &memory,
         QUERY,
-        acme().min_similarity(0.5),
+        acme().with_min_similarity(0.5),
         "min_similarity 0.5",
     )
     .await;
-    let top3 = recall(&memory, QUERY, acme().limit(3), "limit 3").await;
+    let top3 = recall(&memory, QUERY, acme().with_limit(3), "limit 3").await;
     let first_id = all[0].record.id.clone();
     let excluded = recall(
         &memory,
         QUERY,
-        acme().exclude(first_id.clone()),
+        acme().with_exclude(first_id.clone()),
         &format!("exclude [{first_id}]"),
     )
     .await;
@@ -470,12 +470,12 @@ async fn main() {
     advance(100);
     let cutoff = *now.lock().unwrap() - TimeDelta::days(365);
     let purged = store
-        .purge(&MemoryPurge::new(cutoff).namespace("incidents"))
+        .purge(&MemoryPurge::new(cutoff).with_namespace("incidents"))
         .await
         .expect("purge");
     let left = async |namespace: &str, tenant: &str| -> Vec<String> {
         store
-            .list(&MemoryQuery::new(namespace).tenant(tenant))
+            .list(&MemoryQuery::new(namespace).with_tenant(tenant))
             .await
             .expect("list")
             .records
@@ -528,9 +528,9 @@ fn incident_desk(memory: Memory) -> CompiledGraph<Incident> {
             let memory = recall_memory.clone();
             async move {
                 let options = RecallOptions::new()
-                    .limit(3)
-                    .min_similarity(0.5)
-                    .exclude(incident.id.clone());
+                    .with_limit(3)
+                    .with_min_similarity(0.5)
+                    .with_exclude(incident.id.clone());
                 let matches = memory
                     .recall("incidents", &incident.symptoms, options, &ctx)
                     .await?;
@@ -576,14 +576,14 @@ fn incident_desk(memory: Memory) -> CompiledGraph<Incident> {
 /// embedding calls.
 async fn handle(desk: &CompiledGraph<Incident>, tenant: &str, incident: Incident) -> Incident {
     let (observer, mut events) = RunEventChannel::new();
-    let config = RunConfig::new()
+    let config = RunOptions::new()
         .with_observer(observer)
         .with_metadata("tenant", tenant);
     let store: Arc<dyn CheckpointStore> = Arc::new(InMemoryCheckpointStore::new());
     let thread = incident.id.clone();
     let handled = match desk.run_with(thread, incident, store, config).await {
-        GraphExecutionResult::Completed(state) => state,
-        GraphExecutionResult::Failed(error) => fail(&format!("the run failed: {error:?}")),
+        GraphExecutionResult::Completed { state, .. } => state,
+        GraphExecutionResult::Failed { error, .. } => fail(&format!("the run failed: {error:?}")),
         _ => fail("expected the run to complete"),
     };
     let mut embeddings = 0;

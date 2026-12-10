@@ -17,11 +17,12 @@
 //!    every file, names each error, and exits non-zero. The demo also checks
 //!    that for every graph the CLI and `.compile()` return the *same*
 //!    diagnostics.
-//! 2. **A trap the export avoids** -- a compiled graph's `definition` field
-//!    holds only the edges the executor routes over, so a node reachable only
-//!    through a recovery policy's fallback looks like an orphan.
-//!    `to_definition()` adds the fallback route, so the CLI agrees with
-//!    `.compile()`.
+//! 2. **A trap the export avoids** -- the edges the executor routes over don't
+//!    include a recovery policy's fallback, so with them alone a node reachable
+//!    only through the fallback looks like an orphan. `to_definition()` adds
+//!    the fallback route, so the CLI agrees with `.compile()`. (In 0.9 a
+//!    compiled graph's `definition` field held just those edges; 1.0 made it
+//!    private.)
 //! 3. **An interrupt boundary in the file** -- payout-approval's `Approve` node
 //!    is a boundary with a reject route. The export marks it (`"interrupt"`,
 //!    `schema_version` 1.6.0, `design/48-Boundaries-In-Definitions.md`) and
@@ -73,7 +74,7 @@ const GRAPHS: [(&str, Build); 7] = [
 ];
 
 /// Where the `strata` binary for each platform is published.
-const CLI_RELEASE: &str = "https://github.com/datalium/strata/releases/tag/v0.9.0";
+const CLI_RELEASE: &str = "https://github.com/datalium/strata/releases/tag/v1.0.0";
 
 /// The broken versions' diagnostics: one STRATA-SPEC-004 rule each.
 const BROKEN: [(&str, &str); 3] = [
@@ -351,25 +352,27 @@ fn main() {
     }
 
     // 2. A trap the export avoids ---------------------------------------------
-    println!("\n== 2. Why export with to_definition(), not the `definition` field ==\n");
+    println!("\n== 2. Why export with to_definition(), not the routing edges alone ==\n");
     println!("order-pipeline's ManualReview node is reachable only through Charge's");
-    println!("fallback. The compiled graph's `definition` field holds just the edges the");
-    println!("executor routes over, so it has no edge into ManualReview:\n");
+    println!("fallback. The edges the executor routes over don't include the fallback,");
+    println!("so they have no edge into ManualReview:\n");
     let compiled = order_pipeline(true)
         .compile()
         .unwrap_or_else(|e| fail(&format!("order-pipeline should compile: {e:?}")));
     let trap = root.join("trap");
     std::fs::create_dir_all(&trap).unwrap();
+    let exported = compiled.to_definition();
+    // The routing edges alone: the export without its guarded on_failure edge.
+    let mut routing_edges_only = exported.clone();
+    routing_edges_only
+        .edges
+        .retain(|edge| edge.condition.as_deref() != Some("on_failure"));
     std::fs::write(
         trap.join("routing-edges-only.json"),
-        to_json(&compiled.definition),
+        to_json(&routing_edges_only),
     )
     .unwrap();
-    std::fs::write(
-        trap.join("to-definition.json"),
-        to_json(&compiled.to_definition()),
-    )
-    .unwrap();
+    std::fs::write(trap.join("to-definition.json"), to_json(&exported)).unwrap();
     let trap_report = gate(&root, "trap");
     print!("{}", indent(&trap_report.human));
     check(

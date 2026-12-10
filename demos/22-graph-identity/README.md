@@ -60,7 +60,7 @@ same story and steps, against one SQLite file.
 - **The frozen state printed** is the parsed JSON re-serialized by
   `serde_json`, so its keys come out sorted, not in the order the row holds
   them; field names are snake_case where .NET's are PascalCase
-- **A refusal** is `Failed(StrataError::ExecutionAborted(message))`; .NET's is
+- **A refusal** is `Failed { error: StrataError::ExecutionAborted(message), .. }`; .NET's is
   a `Failed` result with a `Message`
 - The database is `demos/22-graph-identity/returns.db` (gitignored), deleted
   at the start of each run and left behind afterwards. Each step opens the

@@ -74,7 +74,7 @@ The .NET twin is
   per branch (`with_branch_timeout`), letting siblings finish after a failure
   (`with_cancel_siblings_on_failure(false)`), keeping partial results
   (`keep_succeeded()`), and joins other than "every branch"
-  (`Join::first_success`, `first_matching`, `quorum`). See
+  (`JoinPolicy::first_success`, `first_matching`, `quorum`). See
   [`17-parallel-joins`](../17-parallel-joins)
 - **Fan-out over a list decided at runtime**: a group's branch set is fixed
   when the graph is built. `add_map` runs a child graph per item; see

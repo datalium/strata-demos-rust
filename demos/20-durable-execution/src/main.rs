@@ -47,7 +47,7 @@ use datalium_strata::checkpoint::{
     CheckpointQuery, CheckpointStore, GraphExecutionResult, HumanSignal, LeaseOptions, ThreadQuery,
     ThreadState,
 };
-use datalium_strata::context::{NodeContext, RunConfig};
+use datalium_strata::context::{NodeContext, RunOptions};
 use datalium_strata::graph::{CheckpointPolicy, CompileOptions, CompiledGraph, StateGraph};
 use datalium_strata::observability::{RunEvent, RunEventChannel, RunEventKind, RunMode};
 use datalium_strata::recovery::{RecoverOptions, recoveries_of};
@@ -98,7 +98,7 @@ async fn run_worker(dir: &Path) -> ExitCode {
         true,
     );
 
-    let config = RunConfig::new().with_lease(LeaseOptions::new("worker-1", TTL));
+    let config = RunOptions::new().with_lease(LeaseOptions::new("worker-1", TTL));
     let result = graph
         .run_with(THREAD, Order::new(THREAD, 12900), store, config)
         .await;
@@ -209,7 +209,7 @@ async fn run_parent(dir: &Path) {
         .recover_stale(
             store.clone(),
             clock.now(),
-            RecoverOptions::new().with_config(leased("worker-2")),
+            RecoverOptions::new().with_run(leased("worker-2")),
         )
         .await
         .expect("the driver runs");
@@ -243,7 +243,7 @@ async fn run_parent(dir: &Path) {
         .recover_stale(
             store.clone(),
             clock.now(),
-            RecoverOptions::new().with_config(leased("worker-2").with_observer(observer)),
+            RecoverOptions::new().with_run(leased("worker-2").with_observer(observer)),
         )
         .await
         .expect("the driver runs");
@@ -263,7 +263,7 @@ async fn run_parent(dir: &Path) {
         recovered.at == ["Charge"] && recovered.recoveries == 1,
         "expected the thread to continue at Charge, recovered once",
     );
-    let GraphExecutionResult::Completed(last) = recovered.result else {
+    let GraphExecutionResult::Completed { state: last, .. } = recovered.result else {
         fail("expected the recovery to complete")
     };
     println!("  The recovery run's events:");
@@ -539,8 +539,8 @@ fn open_store(path: &Path, clock: &HandClock) -> SqliteCheckpointStore {
         .with_clock(clock.clock())
 }
 
-fn leased(owner: &str) -> RunConfig {
-    RunConfig::new().with_lease(LeaseOptions::new(owner, TTL))
+fn leased(owner: &str) -> RunOptions {
+    RunOptions::new().with_lease(LeaseOptions::new(owner, TTL))
 }
 
 async fn log_of(store: &SqliteCheckpointStore) -> Vec<Checkpoint> {
@@ -601,23 +601,26 @@ fn status(status: CheckpointStatus) -> &'static str {
         CheckpointStatus::Cancelled => "cancelled",
         CheckpointStatus::Ended => "ended",
         CheckpointStatus::Running => "running",
+        _ => "unknown",
     }
 }
 
 fn outcome<S>(result: &GraphExecutionResult<S>) -> String {
     match result {
-        GraphExecutionResult::Completed(_) => "Completed".to_string(),
+        GraphExecutionResult::Completed { .. } => "Completed".to_string(),
         GraphExecutionResult::Interrupted { .. } => "Interrupted".to_string(),
-        GraphExecutionResult::Failed(error) => format!("Failed({error:?})"),
+        GraphExecutionResult::Failed { error, .. } => format!("Failed({error:?})"),
         GraphExecutionResult::Cancelled { reason, .. } => format!("Cancelled({reason:?})"),
+        _ => "another outcome".to_string(),
     }
 }
 
 fn refusal_of<S>(result: &GraphExecutionResult<S>) -> Option<String> {
     match result {
-        GraphExecutionResult::Failed(StrataError::ExecutionAborted(message)) => {
-            Some(message.clone())
-        }
+        GraphExecutionResult::Failed {
+            error: StrataError::ExecutionAborted(message),
+            ..
+        } => Some(message.clone()),
         _ => None,
     }
 }
@@ -628,7 +631,7 @@ fn name(event: &RunEvent) -> &'static str {
         RunEventKind::LeaseAcquired { .. } => "LeaseAcquired",
         RunEventKind::CheckpointSaved { .. } => "CheckpointSaved",
         RunEventKind::Recovered { .. } => "Recovered",
-        RunEventKind::NodeStarted => "NodeStarted",
+        RunEventKind::NodeStarted { .. } => "NodeStarted",
         RunEventKind::NodeCompleted { .. } => "NodeCompleted",
         RunEventKind::RunCompleted { .. } => "RunCompleted",
         _ => "other",
@@ -645,6 +648,7 @@ fn describe(event: &RunEvent) -> String {
             owner,
             token,
             expires_at,
+            ..
         } => format!(
             "LeaseAcquired    '{owner}', token {token}, until {}",
             timestamp_text(*expires_at)
@@ -658,13 +662,13 @@ fn describe(event: &RunEvent) -> String {
             status(*saved),
             waiting_at.join(", ")
         ),
-        RunEventKind::Recovered { at, recoveries } => {
+        RunEventKind::Recovered { at, recoveries, .. } => {
             format!(
                 "Recovered        at [{}], recoveries {recoveries}",
                 at.join(", ")
             )
         }
-        RunEventKind::NodeStarted => format!("NodeStarted      {path}"),
+        RunEventKind::NodeStarted { .. } => format!("NodeStarted      {path}"),
         RunEventKind::NodeCompleted { result, .. } => {
             format!("NodeCompleted    {path}: {result:?}")
         }

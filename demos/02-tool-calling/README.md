@@ -36,9 +36,10 @@ The .NET twin is
   context for an audit line and refuses a call with no caller
 - The refusal itself: the context-free `ToolRegistry::dispatch(name, args)`
   passes `ToolCallContext::default()` (every field `None`), and the demo
-  checks that such a call comes back as `Err(ToolExecutionFailure("add"))`.
-  The generated wrapper replaces whatever error the tool returned with the
-  tool's name, so the tool's own message doesn't reach the caller
+  checks that such a call comes back as the tool's own `Err(ToolCallDenied {
+  tool: "add", reason })`. The generated wrapper passes a `StrataError` the
+  tool returns through unchanged, so its reason reaches the caller (before
+  1.0 it became `ToolExecutionFailure("add")` and the reason was lost)
 - The result is the tool's `String` as returned (`"8"`), where .NET wraps it
   as `{"result": ...}`
 
@@ -73,7 +74,7 @@ Expected output:
 [add] called by node 'Add' on thread 'calc-thread', attempt 1
 3 + 5 = 8
 manifest parameters for 'add': a, b
-dispatch without a context: Err(ToolExecutionFailure("add"))
+dispatch without a context: Err(ToolCallDenied { tool: "add", reason: "add needs a caller: dispatch it with a ToolCallContext" })
 ```
 
 The first line is printed by the tool, from the context it was given. The

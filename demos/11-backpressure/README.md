@@ -7,7 +7,10 @@ dropping tokens or buffering without limit.
 
 `strata-core`'s own tests prove that against the bare `StreamContext`. This demo
 proves it **through the real engine** — a streaming node added with
-`.add_async_streaming_node(...)` and run with `CompiledGraph::run_streaming(...)`,
+`.add_async_streaming_node(...)` and run with `CompiledGraph::run_streaming(...)`
+(its `StreamingRun` split with `into_parts()` into tokio's receiver and the
+run's `JoinHandle`, so the demo can stop reading, drop the receiver and check
+the task),
 the same path [`06-token-streaming`](../06-token-streaming) uses — with a flood
 node that emits 20 000 tokens as fast as it can (19 times the channel), read by
 three deliberately bad consumers. No network and no LLM: every token is just its
@@ -46,7 +49,7 @@ consumer can walk away in a way a .NET one can't (see below).
     equivalent)
   - **b) It keeps the receiver but never reads again** (a stuck UI task, say),
     so nothing will free a slot. The caller cancels the token it passed with
-    `run_streaming_with(.., RunConfig::new().with_cancellation(token))`. The run
+    `run_streaming_with(.., RunOptions::new().with_cancellation(token))`. The run
     ends **`Cancelled { reason: Requested, node: "Flood" }`** at once, with
     nobody reading. The engine drops the handler's future where it waits (a
     drop guard inside it records that), so it emits nothing more; the store
@@ -88,7 +91,7 @@ fail and the scenario should be updated.
 - **Resuming the cancelled thread.** The demo checks the checkpoint is there;
   resuming a `Cancelled` checkpoint is shown in
   [`15-async-and-cancellation`](../15-async-and-cancellation)
-- **A deadline or a node timeout.** `RunConfig::with_deadline` and
+- **A deadline or a node timeout.** `RunOptions::with_deadline` and
   `set_timeout` stop a run or an attempt the same way; see demo 15
 - **No throughput numbers.** The demo checks counts and orderings, never speed
   — the elapsed time it prints depends on the consumer's naps and the OS timer

@@ -25,7 +25,7 @@ use std::time::Duration;
 
 use datalium_strata::StrataError;
 use datalium_strata::checkpoint::GraphExecutionResult;
-use datalium_strata::graph::{CompiledGraph, Jitter, RecoveryPolicy, StateGraph};
+use datalium_strata::graph::{BackoffJitter, CompiledGraph, RecoveryPolicy, StateGraph};
 use datalium_strata::store::CheckpointStore;
 use datalium_strata::streaming::StreamChunkType;
 use datalium_strata_ai::{
@@ -71,12 +71,11 @@ async fn main() -> ExitCode {
     // --- 1. A live answer, streamed -----------------------------------------
 
     println!("=== Streaming a live answer, one token at a time ===\n");
-    let (handle, mut chunks) =
-        build_graph(chat).run_streaming("stream-thread", LlmStreamState::new(), store());
+    let mut run = build_graph(chat).run_streaming("stream-thread", LlmStreamState::new(), store());
 
     let mut tokens: Vec<String> = Vec::new();
     let mut mid_line = false; // the tokens written so far don't end in a newline
-    while let Some(chunk) = chunks.recv().await {
+    while let Some(chunk) = run.recv().await {
         if chunk.chunk_type != StreamChunkType::Token && mid_line {
             println!();
             mid_line = false;
@@ -100,14 +99,15 @@ async fn main() -> ExitCode {
             StreamChunkType::Error => {
                 println!("[error]      {}: {}", chunk.node_name, chunk.content);
             }
+            _ => {}
         }
     }
 
-    // Draining the receiver shows chunks arrived during the run. Awaiting the
-    // handle is what shows the run finished, and hands back the same final
-    // state `run` would have returned.
-    let answered = match handle.await.expect("the run's task doesn't panic") {
-        GraphExecutionResult::Completed(state) => state,
+    // Draining the stream shows chunks arrived during the run. Awaiting its
+    // result is what shows the run finished, and hands back the same final
+    // state a run without streaming would have returned.
+    let answered = match run.result().await {
+        GraphExecutionResult::Completed { state, .. } => state,
         other => {
             eprintln!("expected Completed, got: {}", outcome(&other));
             return ExitCode::FAILURE;
@@ -134,20 +134,24 @@ async fn main() -> ExitCode {
     // --- 2. A provider fault ------------------------------------------------
 
     println!("\n=== A provider fault: asking for model '{MISSING_MODEL}' ===\n");
-    let (handle, mut chunks) =
+    let mut run =
         build_graph(missing).run_streaming("fault-thread", LlmStreamState::new(), store());
 
     let mut fault_chunks = Vec::new();
-    while let Some(chunk) = chunks.recv().await {
+    while let Some(chunk) = run.recv().await {
         fault_chunks.push(chunk.chunk_type);
     }
 
-    let (node, attempts, message) = match handle.await.expect("the run's task doesn't panic") {
-        GraphExecutionResult::Failed(StrataError::NodeFailed {
-            node,
-            attempts,
-            message,
-        }) => (node, attempts, message),
+    let (node, attempts, message) = match run.result().await {
+        GraphExecutionResult::Failed {
+            error:
+                StrataError::NodeFailed {
+                    node,
+                    attempts,
+                    message,
+                },
+            ..
+        } => (node, attempts, message),
         other => {
             eprintln!(
                 "expected the run to end Failed(NodeFailed), got: {}",
@@ -213,7 +217,7 @@ fn build_graph(client: Arc<dyn ChatClient>) -> Arc<CompiledGraph<LlmStreamState>
             RecoveryPolicy::retry(2).with_backoff(
                 Duration::from_secs(1),
                 Duration::from_secs(10),
-                Jitter::Full,
+                BackoffJitter::Full,
             ),
         )
         .add_node("SummarizeAnswer", |state: LlmStreamState| LlmStreamState {
@@ -239,14 +243,15 @@ fn store() -> Arc<dyn CheckpointStore> {
 /// How a run ended, for a message (`GraphExecutionResult` isn't `Debug`).
 fn outcome<S>(result: &GraphExecutionResult<S>) -> String {
     match result {
-        GraphExecutionResult::Completed(_) => "Completed".to_string(),
-        GraphExecutionResult::Failed(err) => format!("Failed({err:?})"),
+        GraphExecutionResult::Completed { .. } => "Completed".to_string(),
+        GraphExecutionResult::Failed { error: err, .. } => format!("Failed({err:?})"),
         GraphExecutionResult::Interrupted { next_node, .. } => {
             format!("Interrupted before {next_node}")
         }
         GraphExecutionResult::Cancelled { node, reason, .. } => {
             format!("Cancelled at {node} ({reason:?})")
         }
+        _ => "another outcome".to_string(),
     }
 }
 

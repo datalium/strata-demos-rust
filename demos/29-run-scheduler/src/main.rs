@@ -1,11 +1,11 @@
 //! The run scheduler (design/40-Run-Scheduler.md): admitting runs to a fixed
 //! number of slots.
 //!
-//! A `RunScheduler` is given to a run through `RunConfig::with_scheduler`.
+//! A `RunScheduler` is given to a run through `RunOptions::with_scheduler`.
 //! Before a run loads or writes anything it waits for a slot; it gives the slot
 //! back when `run_with` returns. Four scenarios, one rule each:
 //!
-//!   1. Strict priority. Higher `RunConfig::with_priority` first; first come,
+//!   1. Strict priority. Higher `RunOptions::with_priority` first; first come,
 //!      first served within one.
 //!   2. A reserved slot. A slot kept for priority 5 and up: a low-priority run
 //!      waits beside a free slot, and an urgent run takes it at once.
@@ -31,11 +31,11 @@ use std::time::Duration;
 
 use datalium_strata::StrataError;
 use datalium_strata::checkpoint::GraphExecutionResult;
-use datalium_strata::context::{NodeContext, RunConfig};
+use datalium_strata::context::{NodeContext, RunOptions};
 use datalium_strata::graph::{CheckpointPolicy, CompileOptions, CompiledGraph, StateGraph};
 use datalium_strata::observability::{RunEvent, RunEventKind, RunObserver};
 use datalium_strata::scheduler::{
-    NotAdmitted, NotAdmittedReason, RunScheduler, SchedulerOptions, TenantUsage,
+    NotAdmittedReason, RunScheduler, RunSchedulerOptions, TenantUsage,
 };
 use datalium_strata::store::{CheckpointQuery, CheckpointStore};
 use datalium_strata_memory::checkpoint::InMemoryCheckpointStore;
@@ -52,7 +52,7 @@ async fn main() {
     // --- Scenario 1: strict priority, FIFO within a priority ---
 
     println!("=== Scenario 1: one slot, five runs waiting at three priorities ===");
-    let mut lab = Lab::new(SchedulerOptions::new(1).with_name("priority"));
+    let mut lab = Lab::new(RunSchedulerOptions::new(1).with_name("priority"));
     lab.start_and_wait("blocker", 0, None).await;
     for (id, priority) in [
         ("low-1", 0),
@@ -106,7 +106,7 @@ async fn main() {
     println!();
     println!("=== Scenario 2: three slots, one kept for priority 5 and up ===");
     let mut lab = Lab::new(
-        SchedulerOptions::new(3)
+        RunSchedulerOptions::new(3)
             .with_name("reserved")
             .with_reservation(5, 1),
     );
@@ -154,7 +154,7 @@ async fn main() {
     println!();
     println!("=== Scenario 3: four slots, one run per tenant, initech paused ===");
     let mut lab = Lab::new(
-        SchedulerOptions::new(4)
+        RunSchedulerOptions::new(4)
             .with_name("tenants")
             .with_tenant_limit(1)
             .with_tenant_override("initech", 0),
@@ -183,9 +183,9 @@ async fn main() {
         "expected globex-1 to start past acme-2, which waits on its tenant",
     );
     check(
-        tenants.get("acme") == Some(&usage(1, 1, 1))
-            && tenants.get("globex") == Some(&usage(1, 0, 1))
-            && tenants.get("initech") == Some(&usage(0, 1, 0)),
+        usage(&tenants, "acme") == Some((1, 1, Some(1)))
+            && usage(&tenants, "globex") == Some((1, 0, Some(1)))
+            && usage(&tenants, "initech") == Some((0, 1, Some(0))),
         "expected the per-tenant counts and limits",
     );
 
@@ -214,7 +214,7 @@ async fn main() {
     println!();
     println!("=== Scenario 4: one slot, room for two to wait ===");
     let mut lab = Lab::new(
-        SchedulerOptions::new(1)
+        RunSchedulerOptions::new(1)
             .with_name("shedding")
             .with_max_queued(2),
     );
@@ -229,13 +229,11 @@ async fn main() {
     // An equal-priority newcomer outranks nobody: it is refused at once.
     lab.launch("report-c", 0, None);
     let report_c = refusal(lab.result("report-c").await);
-    println!("  report-c (p0) arrives: {}", shown(report_c));
+    println!("  report-c (p0) arrives: {}", shown(&report_c));
     check(
         report_c
-            == Some(NotAdmitted {
-                reason: NotAdmittedReason::QueueFull,
-                waited: Duration::ZERO,
-            }),
+            .as_ref()
+            .is_some_and(|r| r.is(NotAdmittedReason::QueueFull, Duration::ZERO)),
         "expected report-c refused at once with QueueFull",
     );
 
@@ -245,15 +243,13 @@ async fn main() {
     let report_b = refusal(lab.result("report-b").await);
     println!(
         "  page-oncall (p5) arrives 30 s later: report-b {}",
-        shown(report_b)
+        shown(&report_b)
     );
     println!("  {}", lab.describe());
     check(
         report_b
-            == Some(NotAdmitted {
-                reason: NotAdmittedReason::Shed,
-                waited: Duration::from_secs(30),
-            }),
+            .as_ref()
+            .is_some_and(|r| r.is(NotAdmittedReason::Shed, Duration::from_secs(30))),
         "expected report-b shed after 30 s in the queue",
     );
     check(
@@ -310,29 +306,46 @@ fn counts(scheduler: &RunScheduler) -> (u32, u32) {
     (snapshot.active, snapshot.queued)
 }
 
-fn usage(active: u32, queued: u32, limit: u32) -> TenantUsage {
-    TenantUsage {
-        active,
-        queued,
-        limit: Some(limit),
+/// A tenant's active and queued runs and its limit.
+fn usage(tenants: &HashMap<String, TenantUsage>, tenant: &str) -> Option<(u32, u32, Option<u32>)> {
+    tenants
+        .get(tenant)
+        .map(|usage| (usage.active, usage.queued, usage.limit))
+}
+
+/// A refused run: why, after how long, and the error's message.
+struct Refusal {
+    reason: NotAdmittedReason,
+    waited: Duration,
+    message: String,
+}
+
+impl Refusal {
+    fn is(&self, reason: NotAdmittedReason, waited: Duration) -> bool {
+        self.reason == reason && self.waited == waited
     }
 }
 
-/// A refused run's `NotAdmitted`: the run returns `Failed(StrataError::NotAdmitted { .. })`.
-fn refusal(result: GraphExecutionResult<Job>) -> Option<NotAdmitted> {
+/// A refused run: the run returns `Failed { error: StrataError::NotAdmitted { .. } }`.
+fn refusal(result: GraphExecutionResult<Job>) -> Option<Refusal> {
     match result {
-        GraphExecutionResult::Failed(StrataError::NotAdmitted { reason, waited }) => {
-            Some(NotAdmitted { reason, waited })
-        }
+        GraphExecutionResult::Failed {
+            error: error @ StrataError::NotAdmitted { reason, waited },
+            ..
+        } => Some(Refusal {
+            reason,
+            waited,
+            message: error.to_string(),
+        }),
         _ => None,
     }
 }
 
-fn shown(refused: Option<NotAdmitted>) -> String {
+fn shown(refused: &Option<Refusal>) -> String {
     match refused {
         Some(refused) => format!(
-            "NotAdmitted({:?}) after {:?} -- \"{refused}\"",
-            refused.reason, refused.waited
+            "NotAdmitted({:?}) after {:?} -- \"{}\"",
+            refused.reason, refused.waited, refused.message
         ),
         None => "unexpectedly admitted".to_string(),
     }
@@ -362,7 +375,7 @@ struct Lab {
 }
 
 impl Lab {
-    fn new(options: SchedulerOptions) -> Self {
+    fn new(options: RunSchedulerOptions) -> Self {
         let scheduler = RunScheduler::new(options).expect("valid scheduler options");
         let gates: Arc<Mutex<HashMap<String, Arc<Notify>>>> = Arc::default();
         let started: Arc<Mutex<Vec<String>>> = Arc::default();
@@ -401,7 +414,7 @@ impl Lab {
             .lock()
             .unwrap()
             .insert(id.to_string(), Arc::new(Notify::new()));
-        let mut config = RunConfig::new()
+        let mut config = RunOptions::new()
             .with_scheduler(self.scheduler.clone())
             .with_priority(priority)
             .with_observer(self.events.clone());
@@ -455,7 +468,10 @@ impl Lab {
         check(
             matches!(
                 result,
-                GraphExecutionResult::Completed(Job { done: true, .. })
+                GraphExecutionResult::Completed {
+                    state: Job { done: true, .. },
+                    ..
+                }
             ),
             &format!("expected {id} to complete"),
         );

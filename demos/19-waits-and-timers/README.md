@@ -24,7 +24,7 @@ same graph, same seven steps, same checks.
 "now" means when waking. Rust has no clock to inject at the freeze: a wait's
 `wake_at` is stamped from `Utc::now()` (plus the delay, rounded up to a whole
 second). Waking is the other way round: `wake_due(store, now)`,
-`LevelSignals::due_at(now)` and `ThreadQuery::due_by(now)` all take the
+`LevelSignals::due_at(now)` and `ThreadQuery::with_due_by(now)` all take the
 caller's `now`. So the demo calls the moment it starts `T`, every freeze
 happens within a second or so of `T`, and it wakes at `T+3h`, `T+4h30` and
 `T+25h`: a day of waiting takes no time and no fake clock is needed. One
@@ -56,7 +56,7 @@ run's own wall clock, in brackets.
 - **The wrong answer is refused, and writes nothing** (5 rows before and
   after): a human `resume` of an event wait, a signal of another event type,
   and `LevelSignals::due_at(T+1h)` before the wait is due. Each comes back as
-  `GraphExecutionResult::Failed(StrataError::ExecutionAborted(message))`
+  `GraphExecutionResult::Failed { error: StrataError::ExecutionAborted(message), .. }`
 - **A human boundary with a timeout**:
   `add_interrupt_boundary_with("FraudReview", BoundaryOptions::new().with_reject("Refund").with_timeout(2 h).with_on_timeout("Escalate"))`.
   Nobody answers it, so at `T+3h` `wake_due` takes the `on_timeout` route
@@ -64,7 +64,7 @@ run's own wall clock, in brackets.
 - **`add_timer(name, delay)` woken by `wake_due(store, now)`** once due, and
   not before: at `T+3h` only the fraud review is due, at `T+4h30` both pickups
   are
-- **`ThreadQuery::due_by(now)`**: the application lists due threads through
+- **`ThreadQuery::with_due_by(now)`**: the application lists due threads through
   the query port (`CheckpointQuery::list_threads`), from the head table's
   `wake_at` column
 - **`LevelSignals::due_at(now)` through your own `resume_streaming`**: the
@@ -73,7 +73,7 @@ run's own wall clock, in brackets.
   thread is still due. The driver that runs next finds only `order-1001`
 - **A timeout with no route ends the thread**: nobody pays for `order-1002`,
   so at `T+25h` `wake_due` ends it, `Cancelled { reason: Ended, .. }`, with
-  `strata.end_reason` = `timed_out` (`END_TIMED_OUT`), which a
+  `strata.end_reason` = `timed_out` (`ThreadEnd::TIMED_OUT`), which a
   `ThreadQuery::with_metadata` filter finds
 - **`end_with(thread_id, ThreadEnd::by("customer"), store, config)`** ends a
   waiting thread on request: `strata.end_reason` = `requested`,
@@ -145,7 +145,7 @@ yours differ; everything else is the same on every run):
   A late payment for it:    thread 'order-1004' was ended: an ended thread can't be resumed
 
 === Step 5: T+3h00, the wake driver runs ===
-  Due now (ThreadQuery::due_by): order-1003
+  Due now (ThreadQuery::with_due_by): order-1003
   Woke order-1003 (Timeout): completed, placed for $2400 / held for a fraud review / not reviewed within 2 h: escalated to the risk team
 
 === Step 6: T+4h30, the carrier is here: both pickup timers are due ===

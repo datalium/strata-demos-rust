@@ -76,7 +76,7 @@ below.
   recovery policy like any fallible node.
 - **Tools with state, the Rust way.** A `#[strata_tool]` is a free function,
   not a method, so the desk is a run service
-  (`RunConfig::with_service(desk)`): each tool takes the call's
+  (`RunOptions::with_service(desk)`): each tool takes the call's
   `ToolCallContext` and finds the desk with `ctx.service::<SupportDesk>()`.
   The agent builds that context from the node's (`ToolCallContext::from`), so
   services reach the tools. Each scenario gets a fresh desk and counts what
@@ -92,12 +92,15 @@ Some things the demo shows that are easy to miss:
 - "Not permitted" needs the model to use the excluded tool's Strata name
   (`accounts.close`). An excluded tool is never declared, so its provider name
   (`accounts_close`) maps to nothing and comes back as "not found".
-- **A `#[strata_tool]` function's own error is dropped.** The generated code
-  turns any `Err` into `StrataError::ToolExecutionFailure`, so the agent can
-  only say `tool 'x' failed: the tool returned an error`. That's why
-  `refunds.issue` is a hand-written `StrataTool` (reusing its arguments'
-  derived schema): it returns `StrataError::ToolCallFailed { tool, message }`,
-  which the agent passes on as `card ending 4242 is closed`. The agent
+- **A tool's failure says why.** `refunds.issue` is a hand-written
+  `StrataTool` (it implements `execute_with` and reuses its arguments' derived
+  schema) and fails with `StrataError::tool_call_failed(tool, message)`, which
+  the agent passes on as `card ending 4242 is closed`. Since 1.0 a
+  `#[strata_tool]` function's own error gets there too: a `StrataError` it
+  returns as it is, any other error as `ToolCallFailed` with its `Display`
+  text. Before 1.0 the generated code turned any `Err` into
+  `ToolExecutionFailure`, and the agent could only say `tool 'x' failed: the
+  tool returned an error`. The agent
   refuses back to the model only `ToolArgumentParseFailure` (and not found,
   not permitted, a middleware's denial); every other error is the tool's
   failure. An unknown order is a `null` answer, not an error.

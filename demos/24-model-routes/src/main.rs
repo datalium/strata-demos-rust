@@ -28,8 +28,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use datalium_strata::checkpoint::GraphExecutionResult;
-use datalium_strata::context::RunConfig;
-use datalium_strata::graph::{CompiledGraph, Jitter, RecoveryPolicy, StateGraph};
+use datalium_strata::context::RunOptions;
+use datalium_strata::graph::{BackoffJitter, CompiledGraph, RecoveryPolicy, StateGraph};
 use datalium_strata::observability::{RunEvent, RunEventChannel, RunEventKind};
 use datalium_strata::store::CheckpointStore;
 use datalium_strata::{BoxFuture, StrataError};
@@ -105,10 +105,10 @@ async fn scenario_1_failover() {
     let terse = FakeModel::new("fabrikam", "fb-mini", vec![Turn::answer("Restart it.")]);
     let local = FakeModel::new("local", "llama-local", vec![Turn::answer(ROLL_BACK)]);
     let triage = ModelRoute::new("triage")
-        .candidate(ModelCandidate::new("primary", primary))
-        .candidate(ModelCandidate::new("careful", careful))
-        .candidate(ModelCandidate::new("terse", terse))
-        .candidate(ModelCandidate::new("local", local))
+        .with_candidate(ModelCandidate::new("primary", primary))
+        .with_candidate(ModelCandidate::new("careful", careful))
+        .with_candidate(ModelCandidate::new("terse", terse))
+        .with_candidate(ModelCandidate::new("local", local))
         // The application's rule for a usable answer: it must give a reason.
         .with_accept(|response| {
             if response.text().to_lowercase().contains("because") {
@@ -205,8 +205,8 @@ async fn scenario_2_fatal() {
     );
     let backup = FakeModel::new("local", "llama-local", vec![Turn::answer("never asked")]);
     let fatal = ModelRoute::new("fatal")
-        .candidate(ModelCandidate::new("primary", bad_key))
-        .candidate(ModelCandidate::new("backup", backup.clone()));
+        .with_candidate(ModelCandidate::new("primary", bad_key))
+        .with_candidate(ModelCandidate::new("backup", backup.clone()));
 
     let (result, events) = run(
         &ask_graph(fatal, Some(RecoveryPolicy::retry(3))),
@@ -240,8 +240,8 @@ async fn scenario_3_hedging() {
     let slow = FakeModel::new("northwind", "nw-large", vec![Turn::hang()]);
     let fast = FakeModel::new("local", "llama-local", vec![Turn::answer(ROLL_BACK)]);
     let hedged = ModelRoute::new("hedged")
-        .candidate(ModelCandidate::new("slow", slow.clone()))
-        .candidate(ModelCandidate::new("fast", fast.clone()))
+        .with_candidate(ModelCandidate::new("slow", slow.clone()))
+        .with_candidate(ModelCandidate::new("fast", fast.clone()))
         .with_hedge_after(Duration::from_millis(50));
 
     let (result, events) = run(&ask_graph(hedged, None), "hedge-a", ticket(), &[]).await;
@@ -272,8 +272,8 @@ async fn scenario_3_hedging() {
     let slow = FakeModel::new("northwind", "nw-large", vec![slow_turn]);
     let hedge = FakeModel::new("local", "llama-local", vec![hedge_turn]);
     let hedged = ModelRoute::new("hedged")
-        .candidate(ModelCandidate::new("slow", slow))
-        .candidate(ModelCandidate::new("hedge", hedge))
+        .with_candidate(ModelCandidate::new("slow", slow))
+        .with_candidate(ModelCandidate::new("hedge", hedge))
         .with_hedge_after(Duration::from_millis(50));
 
     let (result, events) = run(&ask_graph(hedged, None), "hedge-b", ticket(), &[]).await;
@@ -303,7 +303,7 @@ async fn scenario_4_eligible() {
         )],
     );
     let eligible = ModelRoute::new("plans")
-        .candidate(
+        .with_candidate(
             ModelCandidate::new("frontier", frontier.clone())
                 // The application's rule, asked per request: here the run's
                 // metadata says the customer's plan.
@@ -316,7 +316,7 @@ async fn scenario_4_eligible() {
                     }
                 }),
         )
-        .candidate(ModelCandidate::new("local", cheap.clone()));
+        .with_candidate(ModelCandidate::new("local", cheap.clone()));
     let plans = ask_graph(eligible, None);
 
     let (result, events) = run(&plans, "plan-paid", ticket(), &[("plan", "paid")]).await;
@@ -377,12 +377,12 @@ async fn scenario_5_shared_breaker() {
         ],
     );
     let diagnose = ModelRoute::new("diagnose")
-        .candidate(ModelCandidate::new("large", large.clone()))
-        .candidate(ModelCandidate::new("steady", steady.clone()))
+        .with_candidate(ModelCandidate::new("large", large.clone()))
+        .with_candidate(ModelCandidate::new("steady", steady.clone()))
         .with_health(shared.clone());
     let summarise = ModelRoute::new("summarise")
-        .candidate(ModelCandidate::new("small", small.clone()))
-        .candidate(ModelCandidate::new("steady", steady))
+        .with_candidate(ModelCandidate::new("small", small.clone()))
+        .with_candidate(ModelCandidate::new("steady", steady))
         .with_health(shared.clone());
     let desk = StateGraph::<Ticket>::new()
         .add_model_node(
@@ -494,14 +494,14 @@ async fn scenario_6_exhausted() {
         ],
     );
     let exhausted = ModelRoute::new("exhausted")
-        .candidate(ModelCandidate::new("a", a.clone()))
-        .candidate(ModelCandidate::new("b", b.clone()));
+        .with_candidate(ModelCandidate::new("a", a.clone()))
+        .with_candidate(ModelCandidate::new("b", b.clone()));
     let retrying = ask_graph(
         exhausted,
         Some(RecoveryPolicy::retry(2).with_backoff(
             Duration::from_millis(200),
             Duration::from_secs(30),
-            Jitter::None,
+            BackoffJitter::None,
         )),
     );
 
@@ -582,7 +582,7 @@ async fn run(
     metadata: &[(&str, &str)],
 ) -> (GraphExecutionResult<Ticket>, Vec<RunEvent>) {
     let (observer, mut receiver) = RunEventChannel::new();
-    let mut config = RunConfig::new().with_observer(observer);
+    let mut config = RunOptions::new().with_observer(observer);
     for (key, value) in metadata {
         config = config.with_metadata(*key, *value);
     }
@@ -716,7 +716,7 @@ fn describe(event: &RunEvent) -> Option<String> {
 
 fn expect_completed(result: GraphExecutionResult<Ticket>) -> Ticket {
     match result {
-        GraphExecutionResult::Completed(state) => state,
+        GraphExecutionResult::Completed { state, .. } => state,
         other => fail(&format!(
             "expected the run to complete, got: {}",
             outcome(&other)
@@ -726,11 +726,15 @@ fn expect_completed(result: GraphExecutionResult<Ticket>) -> Ticket {
 
 fn expect_node_failed(result: GraphExecutionResult<Ticket>) -> (String, u32, String) {
     match result {
-        GraphExecutionResult::Failed(StrataError::NodeFailed {
-            node,
-            attempts,
-            message,
-        }) => (node, attempts, message),
+        GraphExecutionResult::Failed {
+            error:
+                StrataError::NodeFailed {
+                    node,
+                    attempts,
+                    message,
+                },
+            ..
+        } => (node, attempts, message),
         other => fail(&format!("expected NodeFailed, got: {}", outcome(&other))),
     }
 }
@@ -738,12 +742,13 @@ fn expect_node_failed(result: GraphExecutionResult<Ticket>) -> (String, u32, Str
 /// A result the demo didn't expect, for its failure message.
 fn outcome(result: &GraphExecutionResult<Ticket>) -> String {
     match result {
-        GraphExecutionResult::Completed(_) => "completed".to_string(),
-        GraphExecutionResult::Failed(error) => format!("failed: {error:?}"),
+        GraphExecutionResult::Completed { .. } => "completed".to_string(),
+        GraphExecutionResult::Failed { error, .. } => format!("failed: {error:?}"),
         GraphExecutionResult::Interrupted { waiting_at, .. } => {
             format!("interrupted at {waiting_at:?}")
         }
         GraphExecutionResult::Cancelled { .. } => "cancelled".to_string(),
+        _ => "another outcome".to_string(),
     }
 }
 
@@ -874,13 +879,10 @@ impl ChatClient for FakeModel {
             } else {
                 "stop"
             };
-            Ok(ChatResponse {
-                message: Message::assistant(turn.text),
-                finish_reason: Some(finish.to_string()),
-                model: Some(model),
-                id: None,
-                usage: ModelUsage::new(Some(20), Some(8)),
-            })
+            Ok(ChatResponse::new(Message::assistant(turn.text))
+                .with_finish_reason(finish)
+                .with_model(model)
+                .with_usage(ModelUsage::new(Some(20), Some(8))))
         })
     }
 

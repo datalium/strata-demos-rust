@@ -42,7 +42,7 @@ The .NET twin is
   [`05-hitl-interruption`](../05-hitl-interruption)
 - Streaming: [`06-token-streaming`](../06-token-streaming)
 - `.compile()` rejecting a graph: [`07-graph-validation`](../07-graph-validation)
-- Cancellation, deadlines and timeouts (`run_with` and `RunConfig`):
+- Cancellation, deadlines and timeouts (`run_with` and `RunOptions`):
   [`15-async-and-cancellation`](../15-async-and-cancellation)
 - `.compile_with(CompileOptions::new()...)`: a hop limit
   ([`16-loop-circuit-breaker`](../16-loop-circuit-breaker)), a graph identity

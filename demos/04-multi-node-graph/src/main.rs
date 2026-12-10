@@ -122,7 +122,7 @@ async fn main() {
 
     for (thread_id, initial, expected_shipping) in orders {
         match graph.run(thread_id, initial, store.clone()).await {
-            GraphExecutionResult::Completed(state) => {
+            GraphExecutionResult::Completed { state, .. } => {
                 println!(
                     "{}",
                     state
@@ -138,7 +138,9 @@ async fn main() {
                     ),
                 );
             }
-            GraphExecutionResult::Failed(err) => panic!("graph execution failed: {err:?}"),
+            GraphExecutionResult::Failed { error: err, .. } => {
+                panic!("graph execution failed: {err:?}")
+            }
             _ => unreachable!("no interrupt boundary, wait or cancellation in this graph"),
         }
     }

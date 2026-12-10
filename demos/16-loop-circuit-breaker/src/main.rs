@@ -20,7 +20,7 @@
 //!    proposal, each freeze and resume (by a freshly built graph, as another
 //!    process would) carries `strata.hops` forward, and the thread trips at
 //!    exactly the hop a run without interrupts does.
-//! 5. `RunConfig::with_max_node_hops` replaces the limit for one run: an
+//! 5. `RunOptions::with_max_node_hops` replaces the limit for one run: an
 //!    operator fixes the attendee list and lets the tripped thread go on; a
 //!    test runs the graph with a tighter limit.
 //!
@@ -33,7 +33,7 @@ use std::sync::{Arc, Mutex};
 
 use datalium_strata::StrataError;
 use datalium_strata::checkpoint::{CheckpointStore, GraphExecutionResult, HumanSignal};
-use datalium_strata::context::{NodeContext, RunConfig};
+use datalium_strata::context::{NodeContext, RunOptions};
 use datalium_strata::graph::{
     CompileOptions, CompiledGraph, NodeError, RecoveryPolicy, StateGraph,
 };
@@ -136,7 +136,7 @@ async fn main() {
     let result = stuck_graph
         .run("mtg-2", cannot_book.clone(), store.clone())
         .await;
-    let caught_as_failed = matches!(result, GraphExecutionResult::Failed(_));
+    let caught_as_failed = matches!(result, GraphExecutionResult::Failed { .. });
     let tripped = trip(&store, "mtg-2", result).await;
     let checkpoint = latest(&store, "mtg-2").await;
     println!(
@@ -299,11 +299,11 @@ async fn main() {
         "expected the same 12 nodes as an uninterrupted run",
     );
 
-    // --- Scenario 5: RunConfig::with_max_node_hops replaces the limit for one run. ---
+    // --- Scenario 5: RunOptions::with_max_node_hops replaces the limit for one run. ---
 
     println!();
     println!(
-        "=== Scenario 5: RunConfig::with_max_node_hops -- one run's limit, higher or lower ==="
+        "=== Scenario 5: RunOptions::with_max_node_hops -- one run's limit, higher or lower ==="
     );
     let started_before = stuck_calls.started();
     let result = stuck_graph
@@ -330,12 +330,12 @@ async fn main() {
                 "mtg-2",
                 fixed_up,
                 store.clone(),
-                RunConfig::new().with_max_node_hops(20),
+                RunOptions::new().with_max_node_hops(20),
             )
             .await,
     );
     println!(
-        "  Resumed with attendees = [Alice, Bob] and RunConfig::new().with_max_node_hops(20):"
+        "  Resumed with attendees = [Alice, Bob] and RunOptions::new().with_max_node_hops(20):"
     );
     println!(
         "    nodes run: {} (hops 13-15, counted on from the stored 12). Invite: {}",
@@ -353,12 +353,12 @@ async fn main() {
             "mtg-5",
             can_book.clone(),
             store.clone(),
-            RunConfig::new().with_max_node_hops(5),
+            RunOptions::new().with_max_node_hops(5),
         )
         .await;
     let tripped = trip(&store, "mtg-5", result).await;
     println!(
-        "  A test runs the bookable meeting with RunConfig::new().with_max_node_hops(5): {}",
+        "  A test runs the bookable meeting with RunOptions::new().with_max_node_hops(5): {}",
         tripped.message
     );
     check(
@@ -373,7 +373,7 @@ async fn main() {
             "mtg-6",
             cannot_book.clone(),
             store.clone(),
-            RunConfig::new().with_max_node_hops(4),
+            RunOptions::new().with_max_node_hops(4),
         )
         .await;
     let tripped = trip(&store, "mtg-6", result).await;
@@ -412,11 +412,14 @@ async fn main() {
             "mtg-7",
             cannot_book.clone(),
             store.clone(),
-            RunConfig::new().with_max_node_hops(0),
+            RunOptions::new().with_max_node_hops(0),
         )
         .await;
     match refused {
-        GraphExecutionResult::Failed(StrataError::ExecutionAborted(message)) => {
+        GraphExecutionResult::Failed {
+            error: StrataError::ExecutionAborted(message),
+            ..
+        } => {
             println!("  run_with:     Failed(ExecutionAborted({message:?})), nothing written");
             check(
                 message == "a run's max_node_hops must be at least 1",
@@ -530,10 +533,11 @@ async fn trip(
     result: GraphExecutionResult<Meeting>,
 ) -> Trip {
     let (node, hops, limit) = match result {
-        GraphExecutionResult::Failed(StrataError::HopLimitExceeded { node, hops, limit }) => {
-            (node, hops, limit)
-        }
-        GraphExecutionResult::Failed(other) => fail(&format!(
+        GraphExecutionResult::Failed {
+            error: StrataError::HopLimitExceeded { node, hops, limit },
+            ..
+        } => (node, hops, limit),
+        GraphExecutionResult::Failed { error: other, .. } => fail(&format!(
             "{thread}: expected HopLimitExceeded, got {other:?}"
         )),
         _ => fail(&format!("{thread}: expected HopLimitExceeded")),
@@ -563,8 +567,10 @@ async fn trip(
 
 fn completed(result: GraphExecutionResult<Meeting>) -> Meeting {
     match result {
-        GraphExecutionResult::Completed(state) => state,
-        GraphExecutionResult::Failed(err) => fail(&format!("expected Completed, got {err:?}")),
+        GraphExecutionResult::Completed { state, .. } => state,
+        GraphExecutionResult::Failed { error: err, .. } => {
+            fail(&format!("expected Completed, got {err:?}"))
+        }
         _ => fail("expected Completed"),
     }
 }

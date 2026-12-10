@@ -32,7 +32,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use datalium_strata::checkpoint::GraphExecutionResult;
-use datalium_strata::context::{NodeContext, RunConfig};
+use datalium_strata::context::{NodeContext, RunOptions};
 use datalium_strata::graph::{CompiledGraph, RecoveryPolicy, StateGraph};
 use datalium_strata::observability::{RunEvent, RunEventChannel, RunEventKind, ToolCallResult};
 use datalium_strata::prelude::*;
@@ -282,6 +282,7 @@ async fn main() {
         name,
         schema,
         strict,
+        ..
     }) = agent.response_format()
     else {
         fail("expected a typed agent to ask for a JSON schema");
@@ -820,7 +821,7 @@ async fn run(
     store: &Arc<dyn CheckpointStore>,
 ) -> (GraphExecutionResult<Ticket>, Vec<RunEvent>) {
     let (observer, mut receiver) = RunEventChannel::new();
-    let config = RunConfig::new()
+    let config = RunOptions::new()
         .with_observer(observer)
         .with_service(desk.clone());
     let result = graph
@@ -845,9 +846,9 @@ fn print_conversation(messages: &[Message]) {
                     .content
                     .iter()
                     .filter_map(|content| match content {
-                        Content::ToolResult { call_id, content } => {
-                            Some((call_id.as_str(), content.as_str()))
-                        }
+                        Content::ToolResult {
+                            call_id, content, ..
+                        } => Some((call_id.as_str(), content.as_str())),
                         _ => None,
                     })
                     .collect();
@@ -864,6 +865,7 @@ fn print_conversation(messages: &[Message]) {
                             id,
                             name,
                             arguments,
+                            ..
                         } => {
                             // Arguments that aren't a JSON object are kept as
                             // the model's text, a `Value::String`.
@@ -953,30 +955,35 @@ fn taken<O>(seen: &Seen<O>) -> AgentResult<O> {
 
 fn expect_completed(result: GraphExecutionResult<Ticket>) -> Ticket {
     match result {
-        GraphExecutionResult::Completed(ticket) => ticket,
+        GraphExecutionResult::Completed { state: ticket, .. } => ticket,
         other => fail(&format!("expected Completed, got: {}", describe(&other))),
     }
 }
 
 fn expect_node_failed(result: GraphExecutionResult<Ticket>) -> (String, u32, String) {
     match result {
-        GraphExecutionResult::Failed(StrataError::NodeFailed {
-            node,
-            attempts,
-            message,
-        }) => (node, attempts, message),
+        GraphExecutionResult::Failed {
+            error:
+                StrataError::NodeFailed {
+                    node,
+                    attempts,
+                    message,
+                },
+            ..
+        } => (node, attempts, message),
         other => fail(&format!("expected NodeFailed, got: {}", describe(&other))),
     }
 }
 
 fn describe(result: &GraphExecutionResult<Ticket>) -> String {
     match result {
-        GraphExecutionResult::Completed(_) => "Completed".to_string(),
-        GraphExecutionResult::Failed(error) => format!("Failed({error:?})"),
+        GraphExecutionResult::Completed { .. } => "Completed".to_string(),
+        GraphExecutionResult::Failed { error, .. } => format!("Failed({error:?})"),
         GraphExecutionResult::Interrupted { waiting_at, .. } => {
             format!("Interrupted at {waiting_at:?}")
         }
         GraphExecutionResult::Cancelled { node, .. } => format!("Cancelled at '{node}'"),
+        _ => "another outcome".to_string(),
     }
 }
 

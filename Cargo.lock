@@ -323,9 +323,9 @@ dependencies = [
 
 [[package]]
 name = "datalium-strata"
-version = "0.9.0"
+version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "15efdc70a22c83220f4448b7a3f8842df0560d2a018553c19407c9c56bb59576"
+checksum = "86f41afde776af7a488535066e4b8caffd9552053da430400b883a01d56c870e"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -343,9 +343,9 @@ dependencies = [
 
 [[package]]
 name = "datalium-strata-ai"
-version = "0.9.0"
+version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "37ad15cd5746eb108b58490903069ea3a8883f49824916b1d72091246128a97a"
+checksum = "67380983406909a9db9619316f08c2671ed947bd4e50d0a80e36234db3913cac"
 dependencies = [
  "chrono",
  "datalium-strata",
@@ -359,9 +359,9 @@ dependencies = [
 
 [[package]]
 name = "datalium-strata-host"
-version = "0.9.0"
+version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "050f9ff36248f0ffe7fbeba78a8701f02288d763493e1a65562fae8b5d3f1c8b"
+checksum = "dd67d52888515e8393c97fa065189920b169b36756b5e8e0cc01dc58872dd873"
 dependencies = [
  "chrono",
  "datalium-strata",
@@ -374,9 +374,9 @@ dependencies = [
 
 [[package]]
 name = "datalium-strata-macros"
-version = "0.9.0"
+version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1f967db2397ab2cd36bc0a4bd7efba04ffed63310428df3ccd398a8ac520eb8e"
+checksum = "ab8ff25859f58b27eb5502aae7dd490f967aa85080938327e329fb4ddd2a131d"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -384,10 +384,26 @@ dependencies = [
 ]
 
 [[package]]
-name = "datalium-strata-memory"
-version = "0.9.0"
+name = "datalium-strata-mcp"
+version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b4d444cbfa393209a86f8296ab1abe45f3397b49b167a8561ea39e8a5757032"
+checksum = "3b32e2b5220021f5e2571820825087e68cff5081bea153b5598d164041aa9f0f"
+dependencies = [
+ "base64 0.23.1",
+ "datalium-strata",
+ "libc",
+ "metrics",
+ "reqwest",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "datalium-strata-memory"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "13c91f3c17f9a9dd124bb1f4dc118c438c37535bd57bc2d5589a876e45e9ddbc"
 dependencies = [
  "chrono",
  "datalium-strata",
@@ -395,6 +411,8 @@ dependencies = [
  "metrics",
  "redis",
  "rusqlite",
+ "rustls",
+ "rustls-native-certs",
  "serde",
  "serde_json",
  "sha1_smol",
@@ -402,6 +420,7 @@ dependencies = [
  "sqlite-vec",
  "tokio",
  "tokio-postgres",
+ "tokio-rustls",
  "tracing",
 ]
 
@@ -483,6 +502,16 @@ name = "equivalent"
 version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "877a4ace8713b0bcf2a4e7eec82529c029f1d0619886d18145fea96c3ffe5c0f"
+
+[[package]]
+name = "errno"
+version = "0.3.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "error-recovery"
@@ -1176,6 +1205,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcp-tools"
+version = "0.1.0"
+dependencies = [
+ "datalium-strata",
+ "datalium-strata-mcp",
+ "datalium-strata-memory",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "md-5"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1630,10 +1671,13 @@ dependencies = [
  "itoa",
  "percent-encoding",
  "pin-project-lite",
+ "rustls",
+ "rustls-native-certs",
  "ryu",
  "sha1_smol",
  "socket2",
  "tokio",
+ "tokio-rustls",
  "tokio-util",
  "url",
  "xxhash-rust",
@@ -1978,6 +2022,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
+name = "signal-hook-registry"
+version = "1.4.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e8688983a5d291cd2220e0f2823aa7b29a2c221ae7066b5815408ea3a3808a34"
+dependencies = [
+ "errno",
+ "libc",
+]
+
+[[package]]
 name = "simd_cesu8"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2200,6 +2254,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-sys 0.61.2",

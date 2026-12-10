@@ -22,9 +22,9 @@ same story, same scenarios, same numbers.
   `graph.max_node_hops()` is `Some(12)`
 - **A loop that doesn't converge is refused before hop 13** (scenario 2).
   Alice + Bob + Dana ends with
-  `Failed(StrataError::HopLimitExceeded { node: "ProposeSlot", hops: 12, limit: 12 })`.
+  `Failed { error: StrataError::HopLimitExceeded { node: "ProposeSlot", hops: 12, limit: 12 }, .. }`.
   The refused node never runs. It is a `StrataError` inside `Failed`, so a
-  `match` arm that already handles `Failed(_)` catches it. The `Failed`
+  `match` arm that already handles `Failed { .. }` catches it. The `Failed`
   checkpoint sits at the refused node (`suspended_node` and `next_node` both
   `ProposeSlot`), with `error_kind = hop_limit`, the message in `error`,
   `strata.hops = 12`, no `attempts` (nothing was attempted), and the last
@@ -41,12 +41,12 @@ same story, same scenarios, same numbers.
   5 … 11), and each `resume` is made by a **freshly built graph**, as another
   process would make it. The thread trips at the same node, after the same 12
   node starts, as the run without interrupts
-- **`RunConfig::with_max_node_hops` replaces the limit for one run**
+- **`RunOptions::with_max_node_hops` replaces the limit for one run**
   (scenario 5):
   - resuming the tripped thread as it is trips again at once, and runs nothing
   - an operator drops Dana with a typed override
     (`HumanSignal::approve(..).with_override("attendees", json!([..]))`) and
-    calls `resume_with(.., RunConfig::new().with_max_node_hops(20))`. The count
+    calls `resume_with(.., RunOptions::new().with_max_node_hops(20))`. The count
     goes on from the stored 12 (hops 13-15), and the meeting is booked
   - a test can `run_with` the production graph and a *lower* limit (5)
   - a graph compiled with no limit (`max_node_hops()` is `None`) gets one for
@@ -60,7 +60,7 @@ same story, same scenarios, same numbers.
 
 - **The trip is an error variant, not a result subclass.** .NET returns
   `GraphExecutionResult.HopLimitExceeded`, which derives from `Failed`; Rust
-  returns `GraphExecutionResult::Failed(StrataError::HopLimitExceeded { .. })`.
+  returns `GraphExecutionResult::Failed { error: StrataError::HopLimitExceeded { .. }, .. }`.
   Either way, code that handles failure already catches it
 - **`StrataError` has no `Display`**, so the human-readable message the demo
   prints is the `error` the engine wrote on the `Failed` checkpoint. The demo
@@ -88,7 +88,7 @@ same story, same scenarios, same numbers.
   ([`27-run-observability`](../27-run-observability) shows events and
   telemetry). `strata thread inspect` prints `Hops:`
 - **Per-node visit limits, and token or cost budgets.** The breaker counts all
-  node starts at a level. To bound time, use `RunConfig::with_deadline` (see
+  node starts at a level. To bound time, use `RunOptions::with_deadline` (see
   [`15-async-and-cancellation`](../15-async-and-cancellation))
 - **A live LLM.** The "agent" proposes slots in a fixed order, and the
   calendars are a `match`
@@ -133,11 +133,11 @@ The agent proposes, in order: Mon 09:00, Mon 14:00, Tue 10:00, Tue 15:00, Wed 11
   resume 6  -> hop limit of 12 reached: node 'ProposeSlot' would be hop 13
   Nodes started across 7 runs: 12 (ProposeSlot 6, CheckCalendars 6, SendInvite 0) -- the same trip as scenario 2.
 
-=== Scenario 5: RunConfig::with_max_node_hops -- one run's limit, higher or lower ===
+=== Scenario 5: RunOptions::with_max_node_hops -- one run's limit, higher or lower ===
   Resuming scenario 2's thread as it is: hop limit of 12 reached: node 'ProposeSlot' would be hop 13 (nodes run: 0)
-  Resumed with attendees = [Alice, Bob] and RunConfig::new().with_max_node_hops(20):
+  Resumed with attendees = [Alice, Bob] and RunOptions::new().with_max_node_hops(20):
     nodes run: 3 (hops 13-15, counted on from the stored 12). Invite: 'Offsite' Mon 14:00 for Alice, Bob
-  A test runs the bookable meeting with RunConfig::new().with_max_node_hops(5): hop limit of 5 reached: node 'CheckCalendars' would be hop 6
+  A test runs the bookable meeting with RunOptions::new().with_max_node_hops(5): hop limit of 5 reached: node 'CheckCalendars' would be hop 6
   A graph compiled with no limit (max_node_hops = None) gets one for a run: hop limit of 4 reached: node 'ProposeSlot' would be hop 5
 
 === Step 6: a limit below 1 is refused, by compile_with and by run_with ===

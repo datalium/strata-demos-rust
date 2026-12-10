@@ -32,9 +32,9 @@ application's own few lines of `main`:
 | `appsettings.json` bound to options (`Strata:Wake`, `Strata:Runs:Lease`) | `StrataSettings`, plain `serde` structs (`snake_case` keys), here from `strata.json` with `serde_json`. Durations are `"5s"` / `"30s"` or a number of seconds. Any format serde reads works; layering several sources (files, environment) is a config crate's job, so the demo sets `sqlite.path` in code |
 | `.AddSqliteCheckpoints()` | `settings.sqlite.open()` returns a `SqliteCheckpointStore` |
 | `.AddGraph(...)`, compiled at `StartAsync` | `compile_with(..)` returns a `Result`; a host is only ever handed a `CompiledGraph` |
-| `StrataRunner<Reminder>` injected into `ReminderDesk` | `ReminderDesk` holds the graph, the store and a `RunConfig` itself |
-| `NodeContext.Services` (the container) | `RunConfig::with_service(outbox)`, read with `NodeContext::service::<Outbox>()` |
-| `.AddWakeDriver<Reminder>()`, a hosted service | `Host::new().wake(graph, store, settings.wake.with_config(config))`, run with `host.run(token)` on a task |
+| `StrataRunner<Reminder>` injected into `ReminderDesk` | `ReminderDesk` holds the graph, the store and a `RunOptions` itself |
+| `NodeContext.Services` (the container) | `RunOptions::with_service(outbox)`, read with `NodeContext::service::<Outbox>()` |
+| `.AddWakeDriver<Reminder>()`, a hosted service | `Host::new().wake(graph, store, settings.wake.with_run(config))`, run with `host.run(token)` on a task |
 | `StopAsync` | cancelling the token; `host.run` returns once the run in flight has finished |
 | Health checks `strata-checkpoints` / `strata-drivers` | `check_store(store, timeout)` and `Host::status()`; the demo composes the two into Healthy / Degraded / Unhealthy itself |
 | `FakeTimeProvider` in the container | `Host::with_clock` for "now", and tokio's paused clock (`start_paused`, the `test-util` feature) for the waits between rounds |
@@ -51,7 +51,7 @@ Two more differences show in the output:
   forwards every call to the SQLite store, leases included, and fails them
   all while it is down. The probe reports the store's error message, where
   .NET reports the exception's type; a driver's failure is reported by kind
-  only (`ExecutionAborted`, the variant of the error `wake_due_with`
+  only (`Store`, the variant of the error `wake_due_with`
   returned), never its message, which could hold a connection string
 
 ## What it demonstrates
@@ -153,10 +153,10 @@ Expected output:
 
 === Scenario 4: the store breaks under the running host ===
   check_store: Unhealthy (the database is unreachable (the demo's simulated outage))
-  Host::status: Degraded (wake:Reminder, 1 failure(s) in a row, last: ExecutionAborted)
+  Host::status: Degraded (wake:Reminder, 1 failure(s) in a row, last: Store)
   The host is still running: true
   Stopped from the driver's back-off wait, at once. The host's log:
-    [WARN] Strata driver failed a round; 1 in a row (strata.driver=wake:Reminder, error.type=ExecutionAborted)
+    [WARN] Strata driver failed a round; 1 in a row (strata.driver=wake:Reminder, error.type=Store)
     [INFO] Strata driver stopped (strata.driver=wake:Reminder)
 
 === Scenario 5: start-up refusals ===

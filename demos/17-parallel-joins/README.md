@@ -25,7 +25,7 @@ below.
   `succeeded()`. The options are a builder (`ParallelGroupOptions::new()
   .with_join(..).with_max_concurrency(..).with_branch_timeout(..)
   .keep_succeeded()`) where .NET sets init properties
-- **`Join::first_success()`** (scenario 1): the first quote wins, the group
+- **`JoinPolicy::first_success()`** (scenario 1): the first quote wins, the group
   reduces at once, and the branches still running are cancelled. Their
   `BranchCompleted` says `Cancelled` with **`reason: Some(LostRace)`**, and
   their tokens (`ctx.cancellation()`) really fire. A **`RunEventKind::JoinDecided
@@ -38,7 +38,7 @@ below.
   `first_success`, a group is a **failover chain**: the backup carrier is only
   asked once the preferred one failed, and a branch that never started gets
   no events and is reported to the reducer as `Cancelled`
-- **`Join::first_matching(predicate).described("...")`** (scenario 4): the
+- **`JoinPolicy::first_matching(predicate).described("...")`** (scenario 4): the
   first *matching* result wins, not the first result. budgetpost answers first
   and `Succeeded`, but only `JoinDecided` shows it wasn't the winner. With no
   match, **`.keep_succeeded()`** (`PartialResults::KeepSucceeded`) reduces over
@@ -47,7 +47,7 @@ below.
   group with `no branch matched the join (3 succeeded)`, transiently. The
   description is only exported (the definition's `condition`); the engine
   never reads it
-- **`Join::quorum(n)`** (scenario 5): the plain reducer is handed the deciding
+- **`JoinPolicy::quorum(n)`** (scenario 5): the plain reducer is handed the deciding
   states in **declaration order**, while `JoinDecided`'s `deciding` keeps
   **completion order**
 - **Transient or fatal: can a retry still meet the join?** (scenario 6). A
@@ -67,7 +67,7 @@ below.
   branch's timeout starts when *it* starts: budgetpost is asked at 30 s on the
   paused clock and answers at 60 s, and isn't timed out. An `All` group emits
   no `JoinDecided`
-- **What `.compile()` refuses** (step 8): `Join::quorum(4)` on three branches
+- **What `.compile()` refuses** (step 8): `JoinPolicy::quorum(4)` on three branches
   is `StrataError::GraphInvalid` with `STRATA_ERR_INVALID_QUORUM`, and
   `with_max_concurrency(0)` is `StrataError::CompilationFailed`
 

@@ -24,7 +24,7 @@ so below.
   branch), the attempt, the run id and the run metadata. A sync handler
   (`add_fallible_node`'s `Fn(&S) -> Result<S, NodeError>`, here
   `PostToLedger`) gets no context and no token
-- **Run-level inputs in `RunConfig`**, passed to `run_with` / `resume_with`:
+- **Run-level inputs in `RunOptions`**, passed to `run_with` / `resume_with`:
   `with_metadata` (`tenant`), `with_run_id`, `with_service` (an `FxRates`
   that `LoadInvoice` reads with `ctx.service::<FxRates>()`),
   `with_cancellation` and `with_deadline`. Rust has no `IServiceProvider`:
@@ -34,7 +34,7 @@ so below.
   the engine drops the handler's future, and the attempt fails as
   **transient**. `RecoveryPolicy::retry(1)` runs attempt 2 with a fresh
   timeout, and it succeeds. Without the retry, the run ends
-  `Failed(StrataError::NodeFailed { .. })` with `node 'ScoreFraud' timed out
+  `Failed { error: StrataError::NodeFailed { .. }, .. }` with `node 'ScoreFraud' timed out
   after 2000 ms` and a `Failed` checkpoint whose `error_kind` is `transient`.
   In Rust, an async handler needn't watch its token to stop: dropping its
   future stops it. The stand-ins keep the token they were handed and note the
@@ -61,8 +61,8 @@ so below.
   passes no metadata, and the handler still sees `tenant = acme-eu`, because
   a resume carries the stored run metadata forward. A second resume of the
   same checkpoint is refused
-  (`Failed(StrataError::ExecutionAborted("... was already resumed"))`)
-- **Cancellation by deadline** (scenario 5). `RunConfig::with_deadline`
+  (`Failed { error: StrataError::ExecutionAborted("... was already resumed"), .. }`)
+- **Cancellation by deadline** (scenario 5). `RunOptions::with_deadline`
   passes during the bank call: `Cancelled` with reason `Deadline` and
   `cancel_reason = deadline`. A resume with a fresh deadline completes the run
 - **A paused clock**. Rust has no `TimeProvider`: node timeouts and the
@@ -104,7 +104,7 @@ so below.
   node. [`06-token-streaming`](../06-token-streaming) covers streaming
 - **Run events and telemetry**: [`27-run-observability`](../27-run-observability).
   The run id and metadata appear here only as `NodeContext` sees them
-- **`RunConfig::with_history`**. The context's history store is left unset
+- **`RunOptions::with_history`**. The context's history store is left unset
 - **A real service**. The fraud API, ledger SDK and bank are deterministic
   stand-ins. Nothing goes over a network
 
@@ -120,7 +120,7 @@ output is identical on every run:
 
 ```
 === Scenario 1: a healthy payment run -- async handlers and their NodeContext ===
-  RunConfig: with_metadata(tenant = acme-eu), with_run_id(payrun-2026-10-24), with_service(FxRates)
+  RunOptions: with_metadata(tenant = acme-eu), with_run_id(payrun-2026-10-24), with_service(FxRates)
   What each async handler was told:
     node path            node         attempt  thread    run id             tenant
     LoadInvoice          LoadInvoice  1        inv-1001  payrun-2026-10-24  acme-eu
@@ -157,7 +157,7 @@ output is identical on every run:
   Completed: Hooli: USD 3200.00 = EUR 2944.00, fraud score 12, ledger LED-1001, payment PAY-7002
   A second resume of the same checkpoint: checkpoint for thread 'inv-1004' was already resumed
 
-=== Scenario 5: the run's deadline passes during the bank call -- RunConfig::with_deadline ===
+=== Scenario 5: the run's deadline passes during the bank call -- RunOptions::with_deadline ===
   Cancelled at 'PayVendor', reason Deadline; checkpoint Cancelled, cancel_reason = deadline
   Resumed with a fresh deadline: Stark Industries: USD 7400.00 = EUR 6808.00, fraud score 12, ledger LED-1001, payment PAY-7002
 

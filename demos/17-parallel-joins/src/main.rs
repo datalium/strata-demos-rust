@@ -37,13 +37,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use datalium_strata::checkpoint::{CheckpointStore, GraphExecutionResult};
-use datalium_strata::context::{NodeContext, RunConfig};
+use datalium_strata::context::{NodeContext, RunOptions};
 use datalium_strata::graph::{CompiledGraph, NodeError, RecoveryPolicy, StateGraph};
 use datalium_strata::observability::{
     BranchEndReason, BranchResult, RunEvent, RunEventKind, RunObserver,
 };
 use datalium_strata::parallel::{
-    BranchOutcomes, BranchStatus, Join, ParallelBranches, ParallelGroupOptions,
+    BranchOutcomes, BranchStatus, JoinPolicy, ParallelBranches, ParallelGroupOptions,
 };
 use datalium_strata::{CancellationToken, StrataError};
 use datalium_strata_memory::checkpoint::InMemoryCheckpointStore;
@@ -75,7 +75,7 @@ async fn main() {
             .ask("swiftship", Wait::Never, quote(2450, 1))
             .ask("parcelpro", Wait::Now, quote(1420, 3))
             .ask("budgetpost", Wait::Never, quote(690, 5)),
-        ParallelGroupOptions::new().with_join(Join::first_success()),
+        ParallelGroupOptions::new().with_join(JoinPolicy::first_success()),
         None,
     );
     let shipment = expect_completed(desk.run(&graph, parcel.clone()).await);
@@ -130,7 +130,7 @@ async fn main() {
             .ask("swiftship", Wait::Now, refuses(transient(RATING_API_DOWN)))
             .ask("parcelpro", Wait::After("Quote/swiftship"), quote(1420, 3))
             .ask("budgetpost", Wait::Never, quote(690, 5)),
-        ParallelGroupOptions::new().with_join(Join::first_success()),
+        ParallelGroupOptions::new().with_join(JoinPolicy::first_success()),
         None,
     );
     let shipment = expect_completed(desk.run(&graph, parcel.clone()).await);
@@ -160,7 +160,7 @@ async fn main() {
             .ask("parcelpro", Wait::Now, quote(1420, 3))
             .ask("budgetpost", Wait::Now, quote(690, 5)),
         ParallelGroupOptions::new()
-            .with_join(Join::first_success())
+            .with_join(JoinPolicy::first_success())
             .with_max_concurrency(1),
         None,
     );
@@ -200,7 +200,7 @@ async fn main() {
         "=== Scenario 4a: first_matching(\"delivered within 2 days\") -- the first quote isn't good enough ==="
     );
     let within_two_days =
-        Join::first_matching(|s: &Shipment| s.offer.as_ref().is_some_and(|q| q.days <= 2))
+        JoinPolicy::first_matching(|s: &Shipment| s.offer.as_ref().is_some_and(|q| q.days <= 2))
             .described("delivered within 2 days");
     let desk = Desk::new();
     let graph = quote_graph(
@@ -318,7 +318,7 @@ async fn main() {
                     ..entry.clone()
                 }
             },
-            ParallelGroupOptions::new().with_join(Join::quorum(2)),
+            ParallelGroupOptions::new().with_join(JoinPolicy::quorum(2)),
         )
         .compile()
         .expect("the quorum graph is valid");
@@ -362,7 +362,7 @@ async fn main() {
                 after_parcelpro,
                 refuses(fatal("no service to postcode 10115")),
             ),
-        ParallelGroupOptions::new().with_join(Join::quorum(2)),
+        ParallelGroupOptions::new().with_join(JoinPolicy::quorum(2)),
         Some(RecoveryPolicy::retry(2)),
     );
     let (attempts, message) = expect_node_failed(desk.run(&graph, parcel.clone()).await);
@@ -400,7 +400,7 @@ async fn main() {
             .ask("swiftship", after_parcelpro, refuses(fatal(TOO_HEAVY)))
             .ask("parcelpro", Wait::Now, quote(1420, 3))
             .ask("budgetpost", after_parcelpro, rate_limited_once),
-        ParallelGroupOptions::new().with_join(Join::quorum(2)),
+        ParallelGroupOptions::new().with_join(JoinPolicy::quorum(2)),
         Some(RecoveryPolicy::retry(2)),
     );
     expect_completed(desk.run(&graph, parcel.clone()).await);
@@ -599,7 +599,7 @@ async fn main() {
             )
             .compile()
     };
-    match compile(ParallelGroupOptions::new().with_join(Join::quorum(4))) {
+    match compile(ParallelGroupOptions::new().with_join(JoinPolicy::quorum(4))) {
         Err(StrataError::GraphInvalid(result)) => {
             check(result.errors.len() == 1, "expected exactly one error");
             let error = &result.errors[0];
@@ -909,7 +909,7 @@ impl Desk {
         S: Clone + Send + Sync + Serialize + for<'de> Deserialize<'de> + 'static,
     {
         let store: Arc<dyn CheckpointStore> = self.store.clone();
-        let config = RunConfig::new().with_observer(self.timeline.clone());
+        let config = RunOptions::new().with_observer(self.timeline.clone());
         let result = graph.run_with("desk", start, store, config).await;
         let run_completed = self
             .timeline
@@ -957,7 +957,7 @@ impl Desk {
     fn started(&self) -> Vec<String> {
         self.events()
             .iter()
-            .filter(|e| matches!(e.kind, RunEventKind::BranchStarted))
+            .filter(|e| matches!(e.kind, RunEventKind::BranchStarted { .. }))
             .filter_map(|e| e.node_path.as_deref())
             .map(|path| path.split_once('/').map_or(path, |(_, b)| b).to_string())
             .collect()
@@ -972,7 +972,7 @@ impl Desk {
         let (mut open, mut peak) = (0usize, 0usize);
         for e in self.events() {
             match e.kind {
-                RunEventKind::BranchStarted => open += 1,
+                RunEventKind::BranchStarted { .. } => open += 1,
                 RunEventKind::BranchCompleted { .. } => open -= 1,
                 _ => {}
             }
@@ -1029,7 +1029,7 @@ impl Desk {
 fn line(event: &RunEvent, with_starts: bool) -> Option<String> {
     let path = event.node_path.as_deref().unwrap_or_default();
     match &event.kind {
-        RunEventKind::BranchStarted if with_starts => Some(format!("started   {path}")),
+        RunEventKind::BranchStarted { .. } if with_starts => Some(format!("started   {path}")),
         RunEventKind::BranchCompleted {
             result,
             reason,
@@ -1047,6 +1047,7 @@ fn line(event: &RunEvent, with_starts: bool) -> Option<String> {
             policy,
             met,
             deciding,
+            ..
         } => Some(format!(
             "decided   {policy}, {}, deciding [{}]",
             if *met { "met" } else { "met: no" },
@@ -1146,8 +1147,10 @@ impl Timeline {
 
 fn expect_completed<S>(result: GraphExecutionResult<S>) -> S {
     match result {
-        GraphExecutionResult::Completed(state) => state,
-        GraphExecutionResult::Failed(error) => fail(&format!("expected Completed, got {error:?}")),
+        GraphExecutionResult::Completed { state, .. } => state,
+        GraphExecutionResult::Failed { error, .. } => {
+            fail(&format!("expected Completed, got {error:?}"))
+        }
         _ => fail("expected Completed"),
     }
 }
@@ -1155,10 +1158,15 @@ fn expect_completed<S>(result: GraphExecutionResult<S>) -> S {
 /// A `NodeFailed`'s attempts and message.
 fn expect_node_failed<S>(result: GraphExecutionResult<S>) -> (u32, String) {
     match result {
-        GraphExecutionResult::Failed(StrataError::NodeFailed {
-            attempts, message, ..
-        }) => (attempts, message),
-        GraphExecutionResult::Failed(error) => fail(&format!("expected NodeFailed, got {error:?}")),
+        GraphExecutionResult::Failed {
+            error: StrataError::NodeFailed {
+                attempts, message, ..
+            },
+            ..
+        } => (attempts, message),
+        GraphExecutionResult::Failed { error, .. } => {
+            fail(&format!("expected NodeFailed, got {error:?}"))
+        }
         _ => fail("expected NodeFailed"),
     }
 }
