@@ -210,8 +210,9 @@ async fn resume(path: &Path) -> Result<(), String> {
                 state.frozen_by.as_deref().unwrap_or("?"),
                 state.executed_by.as_deref().unwrap_or("?")
             );
+            // Any runtime's stamp: the file may come from an engine other than these two.
             check(
-                matches!(state.frozen_by.as_deref(), Some("rust" | "dotnet")),
+                state.frozen_by.as_deref().is_some_and(|by| !by.is_empty()),
                 "the frozen state carries the freezing runtime's stamp",
             )?;
             check(
